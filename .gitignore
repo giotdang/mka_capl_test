@@ -10,6 +10,15 @@ __pycache__/
 *.pcap
 *.log
 
+# Build output of environment-make, test-unit-make and VS Code.
+# The compiled test unit contains the keys: never commit
+.vector/
+*.venvironment/
+*.vtestunit/
+*.vtubin
+TestReports/
+/build/
+
 # CANoe output
 *.cbf
 *.blf

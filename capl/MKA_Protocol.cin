@@ -968,6 +968,7 @@ on timer tTesterHello
 void EthSendFrame()
 {
   ethernetPacket pkt;
+  ethernetPort port;
   byte payload[1600];
   char mac[18];
   long i, len;
@@ -978,7 +979,12 @@ void EthSendFrame()
   snprintf(mac, elcount(mac), "%02X:%02X:%02X:%02X:%02X:%02X",
            gTx[6], gTx[7], gTx[8], gTx[9], gTx[10], gTx[11]);
   pkt.source = ethGetMacAddressAsNumber(mac);
-  if (cfgChannel > 0)
+  if (strlen(cfgEthPort) > 0)
+  {
+    port = lookupEthernetPort(cfgEthPort);
+    pkt.hwPort = port;               // also sets msgChannel
+  }
+  else if (cfgChannel > 0)
     pkt.msgChannel = cfgChannel;
   pkt.type = 0x888E;
 
@@ -999,6 +1005,13 @@ void EthSendFrame()
 // status: 0 = link down, 1 = link up. Returns 0 on success.
 long EthSetLink(long status)
 {
+  ethernetPort port;
+
+  if (strlen(cfgEthPort) > 0)
+  {
+    port = lookupEthernetPort(cfgEthPort);
+    return ethSetLinkStatus(port, status);
+  }
   if (cfgChannel > 0)
     return ethSetLinkStatus(cfgChannel, status);
   return ethSetLinkStatus(1, status);
@@ -1013,7 +1026,12 @@ on ethernetPacket *
   byte type;
   long i, len;
 
-  if ((cfgChannel > 0) && (this.msgChannel != cfgChannel))
+  if (strlen(cfgEthPort) > 0)
+  {
+    if (this.hwPort != lookupEthernetPort(cfgEthPort))
+      return;
+  }
+  else if ((cfgChannel > 0) && (this.msgChannel != cfgChannel))
     return;
   if ((this.dir != RX) && (cfgAcceptTxDir == 0))
     return;

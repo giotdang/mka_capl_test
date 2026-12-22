@@ -1,0 +1,126 @@
+# Order and names of the tests. The code is in capl/MKA_TestUnit.can.
+version: 2.4.0
+
+test-tree:
+  - test-fixture: "1 MKPDU format"
+    elements:
+      - capl-test-sequence: Run_MKA_1_01
+        title: "TC_MKA_1_01 ECU sends MKPDUs"
+      - capl-test-sequence: Run_MKA_1_02
+        title: "TC_MKA_1_02 Ethernet and EAPOL header"
+      - capl-test-sequence: Run_MKA_1_03
+        title: "TC_MKA_1_03 Basic Parameter Set"
+      - capl-test-sequence: Run_MKA_1_04
+        title: "TC_MKA_1_04 ICV, Member Identifier and Message Number"
+      - capl-test-sequence: Run_MKA_1_05
+        title: "TC_MKA_1_05 MKA Hello Time"
+      - capl-test-sequence: Run_MKA_1_06
+        title: "TC_MKA_1_06 No SAK without a live peer"
+  - test-fixture: "2 Peer handling"
+    elements:
+      - capl-test-sequence: Run_MKA_2_01
+        title: "TC_MKA_2_01 New peer becomes potential peer"
+      - capl-test-sequence: Run_MKA_2_02
+        title: "TC_MKA_2_02 Peer with proof of liveness becomes live peer"
+      - capl-test-sequence: Run_MKA_2_03
+        title: "TC_MKA_2_03 Old Message Number is no proof of liveness"
+      - capl-test-sequence: Run_MKA_2_04
+        title: "TC_MKA_2_04 Replayed MKPDUs are ignored"
+      - capl-test-sequence: Run_MKA_2_05
+        title: "TC_MKA_2_05 MKA Life Time"
+      - capl-test-sequence: Run_MKA_2_06
+        title: "TC_MKA_2_06 ECU chooses a new MI if its MI is used by others"
+      - capl-test-sequence: Run_MKA_2_07
+        title: "TC_MKA_2_07 Peer with a new MI can join again"
+      - capl-test-sequence: Run_MKA_2_08
+        title: "TC_MKA_2_08 ECU chooses a new MI if a peer has the same MI"
+  - test-fixture: "3 Validation of received MKPDUs"
+    elements:
+      - capl-test-sequence: Run_MKA_3_01
+        title: "TC_MKA_3_01 MKPDU with wrong ICV is ignored"
+      - capl-test-sequence: Run_MKA_3_02
+        title: "TC_MKA_3_02 MKPDU with changed content is ignored"
+      - capl-test-sequence: Run_MKA_3_03
+        title: "TC_MKA_3_03 MKPDU with unknown CKN is ignored"
+      - capl-test-sequence: Run_MKA_3_04
+        title: "TC_MKA_3_04 MKPDU with unknown Algorithm Agility is ignored"
+      - capl-test-sequence: Run_MKA_3_05
+        title: "TC_MKA_3_05 MKPDU length not a multiple of 4 is ignored"
+      - capl-test-sequence: Run_MKA_3_06
+        title: "TC_MKA_3_06 MKPDU shorter than 32 octets is ignored"
+      - capl-test-sequence: Run_MKA_3_07
+        title: "TC_MKA_3_07 MKPDU to an individual address is ignored"
+      - capl-test-sequence: Run_MKA_3_08
+        title: "TC_MKA_3_08 Truncated MKPDU is ignored"
+      - capl-test-sequence: Run_MKA_3_09
+        title: "TC_MKA_3_09 MKPDU with another EAPOL packet type is ignored"
+      - capl-test-sequence: Run_MKA_3_10
+        title: "TC_MKA_3_10 Unknown parameter set is skipped"
+      - capl-test-sequence: Run_MKA_3_11
+        title: "TC_MKA_3_11 Higher MKA version is accepted"
+      - capl-test-sequence: Run_MKA_3_12
+        title: "TC_MKA_3_12 Higher EAPOL version is accepted"
+      - capl-test-sequence: Run_MKA_3_13
+        title: "TC_MKA_3_13 Octets after the packet body are ignored"
+      - capl-test-sequence: Run_MKA_3_14
+        title: "TC_MKA_3_14 MKPDU with a CKN of 33 octets is ignored"
+      - capl-test-sequence: Run_MKA_3_15
+        title: "TC_MKA_3_15 Peer list with incomplete entry"
+  - test-fixture: "4 Key Server election"
+    elements:
+      - capl-test-sequence: Run_MKA_4_01
+        title: "TC_MKA_4_01 ECU with better priority becomes Key Server"
+      - capl-test-sequence: Run_MKA_4_02
+        title: "TC_MKA_4_02 ECU accepts a Key Server with better priority"
+      - capl-test-sequence: Run_MKA_4_03
+        title: "TC_MKA_4_03 Same priority, ECU has the lower SCI"
+      - capl-test-sequence: Run_MKA_4_04
+        title: "TC_MKA_4_04 Same priority, tester has the lower SCI"
+  - test-fixture: "5 ECU as Key Server"
+    elements:
+      - capl-test-sequence: Run_MKA_5_01
+        title: "TC_MKA_5_01 Content of the Distributed SAK parameter set"
+      - capl-test-sequence: Run_MKA_5_02
+        title: "TC_MKA_5_02 MACsec SAK Use of the Key Server"
+      - capl-test-sequence: Run_MKA_5_03
+        title: "TC_MKA_5_03 Fresh SAK for every new session"
+      - capl-test-sequence: Run_MKA_5_04
+        title: "TC_MKA_5_04 New SAK before the PN is exhausted"
+      - capl-test-sequence: Run_MKA_5_05
+        title: "TC_MKA_5_05 SAK of a peer that is not Key Server is ignored"
+  - test-fixture: "6 ECU as Key Client"
+    elements:
+      - capl-test-sequence: Run_MKA_6_01
+        title: "TC_MKA_6_01 Installation of a GCM-AES-128 SAK"
+      - capl-test-sequence: Run_MKA_6_02
+        title: "TC_MKA_6_02 Installation of a GCM-AES-256 SAK"
+      - capl-test-sequence: Run_MKA_6_03
+        title: "TC_MKA_6_03 Installation of a GCM-AES-XPN-128 SAK"
+      - capl-test-sequence: Run_MKA_6_04
+        title: "TC_MKA_6_04 Installation of a GCM-AES-XPN-256 SAK"
+      - capl-test-sequence: Run_MKA_6_05
+        title: "TC_MKA_6_05 ECU transmits only after the Key Server"
+      - capl-test-sequence: Run_MKA_6_06
+        title: "TC_MKA_6_06 Change of the SAK during a session"
+      - capl-test-sequence: Run_MKA_6_07
+        title: "TC_MKA_6_07 SAK with wrong Key Wrap is not installed"
+      - capl-test-sequence: Run_MKA_6_08
+        title: "TC_MKA_6_08 SAK for an unknown cipher suite is not installed"
+      - capl-test-sequence: Run_MKA_6_09
+        title: "TC_MKA_6_09 Key Server disappears and returns"
+      - capl-test-sequence: Run_MKA_6_10
+        title: "TC_MKA_6_10 SAK in use is distributed again"
+      - capl-test-sequence: Run_MKA_6_11
+        title: "TC_MKA_6_11 SAK of a peer that is not live is not installed"
+      - capl-test-sequence: Run_MKA_6_12
+        title: "TC_MKA_6_12 Distributed SAK with wrong length is not installed"
+  - test-fixture: "7 Robustness and timing"
+    elements:
+      - capl-test-sequence: Run_MKA_7_01
+        title: "TC_MKA_7_01 Time until the SAK is in use"
+      - capl-test-sequence: Run_MKA_7_02
+        title: "TC_MKA_7_02 Stable session"
+      - capl-test-sequence: Run_MKA_7_03
+        title: "TC_MKA_7_03 Bounded Hello Time with delay protection"
+      - capl-test-sequence: Run_MKA_7_04
+        title: "TC_MKA_7_04 Session after a link interruption"

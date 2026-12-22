@@ -1,0 +1,715 @@
+/*@!Encoding:65001*/
+/*
+ * MKA_TestUnit.can  -  MKA conformance test as test unit
+ *
+ * For CANoe Server Edition and VS Code, see MKA.vtestunit.yaml. The test cases
+ * are shared with the CAPL test module and are in MKA_TestCases.cin.
+ *
+ * Every entry of the test tree is one test sequence, so each test can be
+ * started on its own. A test that does not fit the ECU or MKA_Config.cin is
+ * reported as skipped, as in MainTest of the test module. The settings
+ * cfgRunFormat ... cfgRunRobustness are not used here, select the tests in the
+ * Test Explorer of VS Code instead.
+ */
+includes
+{
+  #include "MKA_TestCases.cin"
+}
+
+variables
+{
+  // <network>::<port> in venvironment.yaml, used if cfgEthPort is empty
+  char cfgUnitPort[64] = "MKA::Tester";
+
+  int gUnitKeys   = 0;               // 0 = not checked, 1 = usable, 2 = invalid
+  int gUnitDetect = 0;               // 1 = TC_MKA_1_01 was executed
+}
+
+/* ------------------------------------------------------------------------ */
+/* Preconditions                                                            */
+/* ------------------------------------------------------------------------ */
+
+testcase TC_MKA_0_01_Keys()
+{
+  TestCaseTitle("TC_MKA_0_01", "CAK and CKN are configured");
+  TestCaseDescription("Executed once before the first test. Checks MKA_Keys.cin, the keys are not reported.");
+  if (Check(gUnitKeys == 1, "Keys", "CAK and CKN in MKA_Keys.cin can be used") == 0)
+    TestStep("Hint", "Copy MKA_Keys.template.cin to MKA_Keys.cin and enter the keys of the ECU");
+}
+
+// Returns 1 if the setup was done by this call.
+int UnitSetup()
+{
+  if (gUnitKeys != 0)
+    return 0;
+  if (strlen(cfgEthPort) == 0)
+    strncpy(cfgEthPort, cfgUnitPort, elcount(cfgEthPort));
+  if (MkaInitKeys())
+    gUnitKeys = 1;
+  else
+    gUnitKeys = 2;
+  return 1;
+}
+
+// Returns 1 if TC_MKA_1_01 has to be executed before the current test.
+int UnitNeedsDetect()
+{
+  if ((gUnitKeys != 1) || gUnitDetect)
+    return 0;
+  gUnitDetect = 1;
+  return 1;
+}
+
+int UnitReady()
+{
+  return (gUnitKeys == 1) && gDutFound && (gDutPriority >= 0);
+}
+
+/* ------------------------------------------------------------------------ */
+/* Test sequences                                                           */
+/* ------------------------------------------------------------------------ */
+
+export testsequence Run_MKA_1_01()
+{
+  if (UnitSetup()) TC_MKA_0_01_Keys();
+  if (UnitNeedsDetect()) TC_MKA_1_01_Detect();
+  else TestCaseSkipped("TC_MKA_1_01", "No usable keys, see TC_MKA_0_01");
+  TesterStop();
+}
+
+export testsequence Run_MKA_1_02()
+{
+  if (UnitSetup()) TC_MKA_0_01_Keys();
+  if (UnitNeedsDetect()) TC_MKA_1_01_Detect();
+  if (UnitReady() == 0)
+    TestCaseSkipped("TC_MKA_1_02", "No valid MKPDU of the ECU, see TC_MKA_0_01 and TC_MKA_1_01");
+  else
+    TC_MKA_1_02_EapolHeader();
+  TesterStop();
+}
+
+export testsequence Run_MKA_1_03()
+{
+  if (UnitSetup()) TC_MKA_0_01_Keys();
+  if (UnitNeedsDetect()) TC_MKA_1_01_Detect();
+  if (UnitReady() == 0)
+    TestCaseSkipped("TC_MKA_1_03", "No valid MKPDU of the ECU, see TC_MKA_0_01 and TC_MKA_1_01");
+  else
+    TC_MKA_1_03_BasicParameterSet();
+  TesterStop();
+}
+
+export testsequence Run_MKA_1_04()
+{
+  if (UnitSetup()) TC_MKA_0_01_Keys();
+  if (UnitNeedsDetect()) TC_MKA_1_01_Detect();
+  if (UnitReady() == 0)
+    TestCaseSkipped("TC_MKA_1_04", "No valid MKPDU of the ECU, see TC_MKA_0_01 and TC_MKA_1_01");
+  else
+    TC_MKA_1_04_IcvAndMessageNumber();
+  TesterStop();
+}
+
+export testsequence Run_MKA_1_05()
+{
+  if (UnitSetup()) TC_MKA_0_01_Keys();
+  if (UnitNeedsDetect()) TC_MKA_1_01_Detect();
+  if (UnitReady() == 0)
+    TestCaseSkipped("TC_MKA_1_05", "No valid MKPDU of the ECU, see TC_MKA_0_01 and TC_MKA_1_01");
+  else
+    TC_MKA_1_05_HelloTime();
+  TesterStop();
+}
+
+export testsequence Run_MKA_1_06()
+{
+  if (UnitSetup()) TC_MKA_0_01_Keys();
+  if (UnitNeedsDetect()) TC_MKA_1_01_Detect();
+  if (UnitReady() == 0)
+    TestCaseSkipped("TC_MKA_1_06", "No valid MKPDU of the ECU, see TC_MKA_0_01 and TC_MKA_1_01");
+  else
+    TC_MKA_1_06_NoSakWithoutPeer();
+  TesterStop();
+}
+
+export testsequence Run_MKA_2_01()
+{
+  if (UnitSetup()) TC_MKA_0_01_Keys();
+  if (UnitNeedsDetect()) TC_MKA_1_01_Detect();
+  if (UnitReady() == 0)
+    TestCaseSkipped("TC_MKA_2_01", "No valid MKPDU of the ECU, see TC_MKA_0_01 and TC_MKA_1_01");
+  else
+    TC_MKA_2_01_PotentialPeer();
+  TesterStop();
+}
+
+export testsequence Run_MKA_2_02()
+{
+  if (UnitSetup()) TC_MKA_0_01_Keys();
+  if (UnitNeedsDetect()) TC_MKA_1_01_Detect();
+  if (UnitReady() == 0)
+    TestCaseSkipped("TC_MKA_2_02", "No valid MKPDU of the ECU, see TC_MKA_0_01 and TC_MKA_1_01");
+  else
+    TC_MKA_2_02_LivePeer();
+  TesterStop();
+}
+
+export testsequence Run_MKA_2_03()
+{
+  if (UnitSetup()) TC_MKA_0_01_Keys();
+  if (UnitNeedsDetect()) TC_MKA_1_01_Detect();
+  if (UnitReady() == 0)
+    TestCaseSkipped("TC_MKA_2_03", "No valid MKPDU of the ECU, see TC_MKA_0_01 and TC_MKA_1_01");
+  else
+    TC_MKA_2_03_OldMessageNumber();
+  TesterStop();
+}
+
+export testsequence Run_MKA_2_04()
+{
+  if (UnitSetup()) TC_MKA_0_01_Keys();
+  if (UnitNeedsDetect()) TC_MKA_1_01_Detect();
+  if (UnitReady() == 0)
+    TestCaseSkipped("TC_MKA_2_04", "No valid MKPDU of the ECU, see TC_MKA_0_01 and TC_MKA_1_01");
+  else
+    TC_MKA_2_04_Replay();
+  TesterStop();
+}
+
+export testsequence Run_MKA_2_05()
+{
+  if (UnitSetup()) TC_MKA_0_01_Keys();
+  if (UnitNeedsDetect()) TC_MKA_1_01_Detect();
+  if (UnitReady() == 0)
+    TestCaseSkipped("TC_MKA_2_05", "No valid MKPDU of the ECU, see TC_MKA_0_01 and TC_MKA_1_01");
+  else
+    TC_MKA_2_05_LifeTime();
+  TesterStop();
+}
+
+export testsequence Run_MKA_2_06()
+{
+  if (UnitSetup()) TC_MKA_0_01_Keys();
+  if (UnitNeedsDetect()) TC_MKA_1_01_Detect();
+  if (UnitReady() == 0)
+    TestCaseSkipped("TC_MKA_2_06", "No valid MKPDU of the ECU, see TC_MKA_0_01 and TC_MKA_1_01");
+  else
+    TC_MKA_2_06_DuplicateMi();
+  TesterStop();
+}
+
+export testsequence Run_MKA_2_07()
+{
+  if (UnitSetup()) TC_MKA_0_01_Keys();
+  if (UnitNeedsDetect()) TC_MKA_1_01_Detect();
+  if (UnitReady() == 0)
+    TestCaseSkipped("TC_MKA_2_07", "No valid MKPDU of the ECU, see TC_MKA_0_01 and TC_MKA_1_01");
+  else
+    TC_MKA_2_07_Rejoin();
+  TesterStop();
+}
+
+export testsequence Run_MKA_2_08()
+{
+  if (UnitSetup()) TC_MKA_0_01_Keys();
+  if (UnitNeedsDetect()) TC_MKA_1_01_Detect();
+  if (UnitReady() == 0)
+    TestCaseSkipped("TC_MKA_2_08", "No valid MKPDU of the ECU, see TC_MKA_0_01 and TC_MKA_1_01");
+  else
+    TC_MKA_2_08_PeerUsesSameMi();
+  TesterStop();
+}
+
+export testsequence Run_MKA_3_01()
+{
+  if (UnitSetup()) TC_MKA_0_01_Keys();
+  if (UnitNeedsDetect()) TC_MKA_1_01_Detect();
+  if (UnitReady() == 0)
+    TestCaseSkipped("TC_MKA_3_01", "No valid MKPDU of the ECU, see TC_MKA_0_01 and TC_MKA_1_01");
+  else
+    TC_MKA_3_01_WrongIcv();
+  TesterStop();
+}
+
+export testsequence Run_MKA_3_02()
+{
+  if (UnitSetup()) TC_MKA_0_01_Keys();
+  if (UnitNeedsDetect()) TC_MKA_1_01_Detect();
+  if (UnitReady() == 0)
+    TestCaseSkipped("TC_MKA_3_02", "No valid MKPDU of the ECU, see TC_MKA_0_01 and TC_MKA_1_01");
+  else
+    TC_MKA_3_02_TamperedContent();
+  TesterStop();
+}
+
+export testsequence Run_MKA_3_03()
+{
+  if (UnitSetup()) TC_MKA_0_01_Keys();
+  if (UnitNeedsDetect()) TC_MKA_1_01_Detect();
+  if (UnitReady() == 0)
+    TestCaseSkipped("TC_MKA_3_03", "No valid MKPDU of the ECU, see TC_MKA_0_01 and TC_MKA_1_01");
+  else
+    TC_MKA_3_03_UnknownCkn();
+  TesterStop();
+}
+
+export testsequence Run_MKA_3_04()
+{
+  if (UnitSetup()) TC_MKA_0_01_Keys();
+  if (UnitNeedsDetect()) TC_MKA_1_01_Detect();
+  if (UnitReady() == 0)
+    TestCaseSkipped("TC_MKA_3_04", "No valid MKPDU of the ECU, see TC_MKA_0_01 and TC_MKA_1_01");
+  else
+    TC_MKA_3_04_AlgorithmAgility();
+  TesterStop();
+}
+
+export testsequence Run_MKA_3_05()
+{
+  if (UnitSetup()) TC_MKA_0_01_Keys();
+  if (UnitNeedsDetect()) TC_MKA_1_01_Detect();
+  if (UnitReady() == 0)
+    TestCaseSkipped("TC_MKA_3_05", "No valid MKPDU of the ECU, see TC_MKA_0_01 and TC_MKA_1_01");
+  else
+    TC_MKA_3_05_LengthNotMultipleOf4();
+  TesterStop();
+}
+
+export testsequence Run_MKA_3_06()
+{
+  if (UnitSetup()) TC_MKA_0_01_Keys();
+  if (UnitNeedsDetect()) TC_MKA_1_01_Detect();
+  if (UnitReady() == 0)
+    TestCaseSkipped("TC_MKA_3_06", "No valid MKPDU of the ECU, see TC_MKA_0_01 and TC_MKA_1_01");
+  else
+    TC_MKA_3_06_TooShort();
+  TesterStop();
+}
+
+export testsequence Run_MKA_3_07()
+{
+  if (UnitSetup()) TC_MKA_0_01_Keys();
+  if (UnitNeedsDetect()) TC_MKA_1_01_Detect();
+  if (UnitReady() == 0)
+    TestCaseSkipped("TC_MKA_3_07", "No valid MKPDU of the ECU, see TC_MKA_0_01 and TC_MKA_1_01");
+  else
+    TC_MKA_3_07_IndividualAddress();
+  TesterStop();
+}
+
+export testsequence Run_MKA_3_08()
+{
+  if (UnitSetup()) TC_MKA_0_01_Keys();
+  if (UnitNeedsDetect()) TC_MKA_1_01_Detect();
+  if (UnitReady() == 0)
+    TestCaseSkipped("TC_MKA_3_08", "No valid MKPDU of the ECU, see TC_MKA_0_01 and TC_MKA_1_01");
+  else
+    TC_MKA_3_08_Truncated();
+  TesterStop();
+}
+
+export testsequence Run_MKA_3_09()
+{
+  if (UnitSetup()) TC_MKA_0_01_Keys();
+  if (UnitNeedsDetect()) TC_MKA_1_01_Detect();
+  if (UnitReady() == 0)
+    TestCaseSkipped("TC_MKA_3_09", "No valid MKPDU of the ECU, see TC_MKA_0_01 and TC_MKA_1_01");
+  else
+    TC_MKA_3_09_PacketType();
+  TesterStop();
+}
+
+export testsequence Run_MKA_3_10()
+{
+  if (UnitSetup()) TC_MKA_0_01_Keys();
+  if (UnitNeedsDetect()) TC_MKA_1_01_Detect();
+  if (UnitReady() == 0)
+    TestCaseSkipped("TC_MKA_3_10", "No valid MKPDU of the ECU, see TC_MKA_0_01 and TC_MKA_1_01");
+  else
+    TC_MKA_3_10_UnknownParameterSet();
+  TesterStop();
+}
+
+export testsequence Run_MKA_3_11()
+{
+  if (UnitSetup()) TC_MKA_0_01_Keys();
+  if (UnitNeedsDetect()) TC_MKA_1_01_Detect();
+  if (UnitReady() == 0)
+    TestCaseSkipped("TC_MKA_3_11", "No valid MKPDU of the ECU, see TC_MKA_0_01 and TC_MKA_1_01");
+  else
+    TC_MKA_3_11_HigherMkaVersion();
+  TesterStop();
+}
+
+export testsequence Run_MKA_3_12()
+{
+  if (UnitSetup()) TC_MKA_0_01_Keys();
+  if (UnitNeedsDetect()) TC_MKA_1_01_Detect();
+  if (UnitReady() == 0)
+    TestCaseSkipped("TC_MKA_3_12", "No valid MKPDU of the ECU, see TC_MKA_0_01 and TC_MKA_1_01");
+  else
+    TC_MKA_3_12_HigherEapolVersion();
+  TesterStop();
+}
+
+export testsequence Run_MKA_3_13()
+{
+  if (UnitSetup()) TC_MKA_0_01_Keys();
+  if (UnitNeedsDetect()) TC_MKA_1_01_Detect();
+  if (UnitReady() == 0)
+    TestCaseSkipped("TC_MKA_3_13", "No valid MKPDU of the ECU, see TC_MKA_0_01 and TC_MKA_1_01");
+  else
+    TC_MKA_3_13_TrailingOctets();
+  TesterStop();
+}
+
+export testsequence Run_MKA_3_14()
+{
+  if (UnitSetup()) TC_MKA_0_01_Keys();
+  if (UnitNeedsDetect()) TC_MKA_1_01_Detect();
+  if (UnitReady() == 0)
+    TestCaseSkipped("TC_MKA_3_14", "No valid MKPDU of the ECU, see TC_MKA_0_01 and TC_MKA_1_01");
+  else
+    TC_MKA_3_14_CknTooLong();
+  TesterStop();
+}
+
+export testsequence Run_MKA_3_15()
+{
+  if (UnitSetup()) TC_MKA_0_01_Keys();
+  if (UnitNeedsDetect()) TC_MKA_1_01_Detect();
+  if (UnitReady() == 0)
+    TestCaseSkipped("TC_MKA_3_15", "No valid MKPDU of the ECU, see TC_MKA_0_01 and TC_MKA_1_01");
+  else
+    TC_MKA_3_15_PeerListLength();
+  TesterStop();
+}
+
+export testsequence Run_MKA_4_01()
+{
+  if (UnitSetup()) TC_MKA_0_01_Keys();
+  if (UnitNeedsDetect()) TC_MKA_1_01_Detect();
+  if (UnitReady() == 0)
+    TestCaseSkipped("TC_MKA_4_01", "No valid MKPDU of the ECU, see TC_MKA_0_01 and TC_MKA_1_01");
+  else if ((CanBeServer()) == 0)
+    TestCaseSkipped("TC_MKA_4_01", "ECU priority 255, never Key Server");
+  else
+    TC_MKA_4_01_DutWinsByPriority();
+  TesterStop();
+}
+
+export testsequence Run_MKA_4_02()
+{
+  if (UnitSetup()) TC_MKA_0_01_Keys();
+  if (UnitNeedsDetect()) TC_MKA_1_01_Detect();
+  if (UnitReady() == 0)
+    TestCaseSkipped("TC_MKA_4_02", "No valid MKPDU of the ECU, see TC_MKA_0_01 and TC_MKA_1_01");
+  else if ((CanBeClient()) == 0)
+    TestCaseSkipped("TC_MKA_4_02", "ECU priority 0, always preferred");
+  else
+    TC_MKA_4_02_TesterWinsByPriority();
+  TesterStop();
+}
+
+export testsequence Run_MKA_4_03()
+{
+  if (UnitSetup()) TC_MKA_0_01_Keys();
+  if (UnitNeedsDetect()) TC_MKA_1_01_Detect();
+  if (UnitReady() == 0)
+    TestCaseSkipped("TC_MKA_4_03", "No valid MKPDU of the ECU, see TC_MKA_0_01 and TC_MKA_1_01");
+  else if ((CanBeServer()) == 0)
+    TestCaseSkipped("TC_MKA_4_03", "ECU priority 255, never Key Server");
+  else
+    TC_MKA_4_03_DutWinsBySci();
+  TesterStop();
+}
+
+export testsequence Run_MKA_4_04()
+{
+  if (UnitSetup()) TC_MKA_0_01_Keys();
+  if (UnitNeedsDetect()) TC_MKA_1_01_Detect();
+  if (UnitReady() == 0)
+    TestCaseSkipped("TC_MKA_4_04", "No valid MKPDU of the ECU, see TC_MKA_0_01 and TC_MKA_1_01");
+  else if ((CanBeServer()) == 0)
+    TestCaseSkipped("TC_MKA_4_04", "ECU priority 255, never Key Server");
+  else
+    TC_MKA_4_04_TesterWinsBySci();
+  TesterStop();
+}
+
+export testsequence Run_MKA_5_01()
+{
+  if (UnitSetup()) TC_MKA_0_01_Keys();
+  if (UnitNeedsDetect()) TC_MKA_1_01_Detect();
+  if (UnitReady() == 0)
+    TestCaseSkipped("TC_MKA_5_01", "No valid MKPDU of the ECU, see TC_MKA_0_01 and TC_MKA_1_01");
+  else if ((CanBeServer()) == 0)
+    TestCaseSkipped("TC_MKA_5_01", "ECU priority 255, never Key Server");
+  else
+    TC_MKA_5_01_DistributedSak();
+  TesterStop();
+}
+
+export testsequence Run_MKA_5_02()
+{
+  if (UnitSetup()) TC_MKA_0_01_Keys();
+  if (UnitNeedsDetect()) TC_MKA_1_01_Detect();
+  if (UnitReady() == 0)
+    TestCaseSkipped("TC_MKA_5_02", "No valid MKPDU of the ECU, see TC_MKA_0_01 and TC_MKA_1_01");
+  else if ((CanBeServer()) == 0)
+    TestCaseSkipped("TC_MKA_5_02", "ECU priority 255, never Key Server");
+  else
+    TC_MKA_5_02_SakUse();
+  TesterStop();
+}
+
+export testsequence Run_MKA_5_03()
+{
+  if (UnitSetup()) TC_MKA_0_01_Keys();
+  if (UnitNeedsDetect()) TC_MKA_1_01_Detect();
+  if (UnitReady() == 0)
+    TestCaseSkipped("TC_MKA_5_03", "No valid MKPDU of the ECU, see TC_MKA_0_01 and TC_MKA_1_01");
+  else if ((CanBeServer()) == 0)
+    TestCaseSkipped("TC_MKA_5_03", "ECU priority 255, never Key Server");
+  else
+    TC_MKA_5_03_FreshSak();
+  TesterStop();
+}
+
+export testsequence Run_MKA_5_04()
+{
+  if (UnitSetup()) TC_MKA_0_01_Keys();
+  if (UnitNeedsDetect()) TC_MKA_1_01_Detect();
+  if (UnitReady() == 0)
+    TestCaseSkipped("TC_MKA_5_04", "No valid MKPDU of the ECU, see TC_MKA_0_01 and TC_MKA_1_01");
+  else if ((CanBeServer()) == 0)
+    TestCaseSkipped("TC_MKA_5_04", "ECU priority 255, never Key Server");
+  else
+    TC_MKA_5_04_PnExhaustion();
+  TesterStop();
+}
+
+export testsequence Run_MKA_5_05()
+{
+  if (UnitSetup()) TC_MKA_0_01_Keys();
+  if (UnitNeedsDetect()) TC_MKA_1_01_Detect();
+  if (UnitReady() == 0)
+    TestCaseSkipped("TC_MKA_5_05", "No valid MKPDU of the ECU, see TC_MKA_0_01 and TC_MKA_1_01");
+  else if ((CanBeServer()) == 0)
+    TestCaseSkipped("TC_MKA_5_05", "ECU priority 255, never Key Server");
+  else
+    TC_MKA_5_05_ForeignSak();
+  TesterStop();
+}
+
+export testsequence Run_MKA_6_01()
+{
+  if (UnitSetup()) TC_MKA_0_01_Keys();
+  if (UnitNeedsDetect()) TC_MKA_1_01_Detect();
+  if (UnitReady() == 0)
+    TestCaseSkipped("TC_MKA_6_01", "No valid MKPDU of the ECU, see TC_MKA_0_01 and TC_MKA_1_01");
+  else if ((CanBeClient()) == 0)
+    TestCaseSkipped("TC_MKA_6_01", "ECU priority 0, always preferred");
+  else if ((cfgCsGcm128) == 0)
+    TestCaseSkipped("TC_MKA_6_01", "GCM-AES-128 not configured");
+  else
+    TC_MKA_6_01_Gcm128();
+  TesterStop();
+}
+
+export testsequence Run_MKA_6_02()
+{
+  if (UnitSetup()) TC_MKA_0_01_Keys();
+  if (UnitNeedsDetect()) TC_MKA_1_01_Detect();
+  if (UnitReady() == 0)
+    TestCaseSkipped("TC_MKA_6_02", "No valid MKPDU of the ECU, see TC_MKA_0_01 and TC_MKA_1_01");
+  else if ((CanBeClient()) == 0)
+    TestCaseSkipped("TC_MKA_6_02", "ECU priority 0, always preferred");
+  else if ((cfgCsGcm256) == 0)
+    TestCaseSkipped("TC_MKA_6_02", "GCM-AES-256 not configured");
+  else
+    TC_MKA_6_02_Gcm256();
+  TesterStop();
+}
+
+export testsequence Run_MKA_6_03()
+{
+  if (UnitSetup()) TC_MKA_0_01_Keys();
+  if (UnitNeedsDetect()) TC_MKA_1_01_Detect();
+  if (UnitReady() == 0)
+    TestCaseSkipped("TC_MKA_6_03", "No valid MKPDU of the ECU, see TC_MKA_0_01 and TC_MKA_1_01");
+  else if ((CanBeClient()) == 0)
+    TestCaseSkipped("TC_MKA_6_03", "ECU priority 0, always preferred");
+  else if ((cfgCsXpn128) == 0)
+    TestCaseSkipped("TC_MKA_6_03", "GCM-AES-XPN-128 not configured");
+  else
+    TC_MKA_6_03_Xpn128();
+  TesterStop();
+}
+
+export testsequence Run_MKA_6_04()
+{
+  if (UnitSetup()) TC_MKA_0_01_Keys();
+  if (UnitNeedsDetect()) TC_MKA_1_01_Detect();
+  if (UnitReady() == 0)
+    TestCaseSkipped("TC_MKA_6_04", "No valid MKPDU of the ECU, see TC_MKA_0_01 and TC_MKA_1_01");
+  else if ((CanBeClient()) == 0)
+    TestCaseSkipped("TC_MKA_6_04", "ECU priority 0, always preferred");
+  else if ((cfgCsXpn256) == 0)
+    TestCaseSkipped("TC_MKA_6_04", "GCM-AES-XPN-256 not configured");
+  else
+    TC_MKA_6_04_Xpn256();
+  TesterStop();
+}
+
+export testsequence Run_MKA_6_05()
+{
+  if (UnitSetup()) TC_MKA_0_01_Keys();
+  if (UnitNeedsDetect()) TC_MKA_1_01_Detect();
+  if (UnitReady() == 0)
+    TestCaseSkipped("TC_MKA_6_05", "No valid MKPDU of the ECU, see TC_MKA_0_01 and TC_MKA_1_01");
+  else if ((CanBeClient()) == 0)
+    TestCaseSkipped("TC_MKA_6_05", "ECU priority 0, always preferred");
+  else
+    TC_MKA_6_05_TransmitOrder();
+  TesterStop();
+}
+
+export testsequence Run_MKA_6_06()
+{
+  if (UnitSetup()) TC_MKA_0_01_Keys();
+  if (UnitNeedsDetect()) TC_MKA_1_01_Detect();
+  if (UnitReady() == 0)
+    TestCaseSkipped("TC_MKA_6_06", "No valid MKPDU of the ECU, see TC_MKA_0_01 and TC_MKA_1_01");
+  else if ((CanBeClient()) == 0)
+    TestCaseSkipped("TC_MKA_6_06", "ECU priority 0, always preferred");
+  else
+    TC_MKA_6_06_Rekey();
+  TesterStop();
+}
+
+export testsequence Run_MKA_6_07()
+{
+  if (UnitSetup()) TC_MKA_0_01_Keys();
+  if (UnitNeedsDetect()) TC_MKA_1_01_Detect();
+  if (UnitReady() == 0)
+    TestCaseSkipped("TC_MKA_6_07", "No valid MKPDU of the ECU, see TC_MKA_0_01 and TC_MKA_1_01");
+  else if ((CanBeClient()) == 0)
+    TestCaseSkipped("TC_MKA_6_07", "ECU priority 0, always preferred");
+  else
+    TC_MKA_6_07_WrongKeyWrap();
+  TesterStop();
+}
+
+export testsequence Run_MKA_6_08()
+{
+  if (UnitSetup()) TC_MKA_0_01_Keys();
+  if (UnitNeedsDetect()) TC_MKA_1_01_Detect();
+  if (UnitReady() == 0)
+    TestCaseSkipped("TC_MKA_6_08", "No valid MKPDU of the ECU, see TC_MKA_0_01 and TC_MKA_1_01");
+  else if ((CanBeClient()) == 0)
+    TestCaseSkipped("TC_MKA_6_08", "ECU priority 0, always preferred");
+  else
+    TC_MKA_6_08_UnknownCipherSuite();
+  TesterStop();
+}
+
+export testsequence Run_MKA_6_09()
+{
+  if (UnitSetup()) TC_MKA_0_01_Keys();
+  if (UnitNeedsDetect()) TC_MKA_1_01_Detect();
+  if (UnitReady() == 0)
+    TestCaseSkipped("TC_MKA_6_09", "No valid MKPDU of the ECU, see TC_MKA_0_01 and TC_MKA_1_01");
+  else if ((CanBeClient()) == 0)
+    TestCaseSkipped("TC_MKA_6_09", "ECU priority 0, always preferred");
+  else
+    TC_MKA_6_09_KeyServerLost();
+  TesterStop();
+}
+
+export testsequence Run_MKA_6_10()
+{
+  if (UnitSetup()) TC_MKA_0_01_Keys();
+  if (UnitNeedsDetect()) TC_MKA_1_01_Detect();
+  if (UnitReady() == 0)
+    TestCaseSkipped("TC_MKA_6_10", "No valid MKPDU of the ECU, see TC_MKA_0_01 and TC_MKA_1_01");
+  else if ((CanBeClient()) == 0)
+    TestCaseSkipped("TC_MKA_6_10", "ECU priority 0, always preferred");
+  else
+    TC_MKA_6_10_RepeatedSak();
+  TesterStop();
+}
+
+export testsequence Run_MKA_6_11()
+{
+  if (UnitSetup()) TC_MKA_0_01_Keys();
+  if (UnitNeedsDetect()) TC_MKA_1_01_Detect();
+  if (UnitReady() == 0)
+    TestCaseSkipped("TC_MKA_6_11", "No valid MKPDU of the ECU, see TC_MKA_0_01 and TC_MKA_1_01");
+  else if ((CanBeClient()) == 0)
+    TestCaseSkipped("TC_MKA_6_11", "ECU priority 0, always preferred");
+  else
+    TC_MKA_6_11_SakWithoutLiveness();
+  TesterStop();
+}
+
+export testsequence Run_MKA_6_12()
+{
+  if (UnitSetup()) TC_MKA_0_01_Keys();
+  if (UnitNeedsDetect()) TC_MKA_1_01_Detect();
+  if (UnitReady() == 0)
+    TestCaseSkipped("TC_MKA_6_12", "No valid MKPDU of the ECU, see TC_MKA_0_01 and TC_MKA_1_01");
+  else if ((CanBeClient()) == 0)
+    TestCaseSkipped("TC_MKA_6_12", "ECU priority 0, always preferred");
+  else
+    TC_MKA_6_12_SakLength();
+  TesterStop();
+}
+
+export testsequence Run_MKA_7_01()
+{
+  if (UnitSetup()) TC_MKA_0_01_Keys();
+  if (UnitNeedsDetect()) TC_MKA_1_01_Detect();
+  if (UnitReady() == 0)
+    TestCaseSkipped("TC_MKA_7_01", "No valid MKPDU of the ECU, see TC_MKA_0_01 and TC_MKA_1_01");
+  else
+    TC_MKA_7_01_SetupTime();
+  TesterStop();
+}
+
+export testsequence Run_MKA_7_02()
+{
+  if (UnitSetup()) TC_MKA_0_01_Keys();
+  if (UnitNeedsDetect()) TC_MKA_1_01_Detect();
+  if (UnitReady() == 0)
+    TestCaseSkipped("TC_MKA_7_02", "No valid MKPDU of the ECU, see TC_MKA_0_01 and TC_MKA_1_01");
+  else
+    TC_MKA_7_02_Stability();
+  TesterStop();
+}
+
+export testsequence Run_MKA_7_03()
+{
+  if (UnitSetup()) TC_MKA_0_01_Keys();
+  if (UnitNeedsDetect()) TC_MKA_1_01_Detect();
+  if (UnitReady() == 0)
+    TestCaseSkipped("TC_MKA_7_03", "No valid MKPDU of the ECU, see TC_MKA_0_01 and TC_MKA_1_01");
+  else if ((cfgDelayProtect && CanBeClient()) == 0)
+    TestCaseSkipped("TC_MKA_7_03", "Delay protection not configured");
+  else
+    TC_MKA_7_03_DelayProtection();
+  TesterStop();
+}
+
+export testsequence Run_MKA_7_04()
+{
+  if (UnitSetup()) TC_MKA_0_01_Keys();
+  if (UnitNeedsDetect()) TC_MKA_1_01_Detect();
+  if (UnitReady() == 0)
+    TestCaseSkipped("TC_MKA_7_04", "No valid MKPDU of the ECU, see TC_MKA_0_01 and TC_MKA_1_01");
+  else if ((cfgAllowLinkToggle) == 0)
+    TestCaseSkipped("TC_MKA_7_04", "Link control not allowed by cfgAllowLinkToggle");
+  else
+    TC_MKA_7_04_LinkRestart();
+  TesterStop();
+}

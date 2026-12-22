@@ -3,7 +3,7 @@
 Also enforces the CAPL rules that differ from C (see lint())."""
 import re, sys, os
 RES={'message','key','timer','signal','sysvar','pi','testfunction','unsigned','sizeof'}
-TYPES=r'(?:const\s+)?(?:byte|int|long|dword|word|qword|int64|char|float|double|msTimer|ethernetPacket)'
+TYPES=r'(?:const\s+)?(?:byte|int|long|dword|word|qword|int64|char|float|double|msTimer|ethernetPacket|ethernetPort)'
 def strip(s):
     return re.sub(r'//[^\n]*|/\*.*?\*/|"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])\'',
         lambda m:m[0] if m[0][0] in '"\'' else re.sub(r'[^\n]',' ',m[0]),s,flags=re.S)

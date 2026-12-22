@@ -1,0 +1,33 @@
+# Environment for CANoe Server Edition and VS Code
+version: 4.2.0
+
+global-settings:
+  ethernet:
+    access-mode: network-based       # the only mode canoe-se supports
+  working-mode:
+    time-source: ${time_source}
+    default-network-mapping: ${mapping}
+
+# Network and port must have the same names in the Vector Hardware Manager.
+# They are used as "MKA::Tester" in capl/MKA_TestUnit.can.
+ethernet-networks:
+  - name: MKA
+    measurement-ports:
+      - Tester
+
+variables:
+  - name: time_source
+    value: internal-realtime
+  - name: mapping
+    value: internal-simulator
+
+scenarios:
+  # No hardware. There is no simulated ECU, so TC_MKA_1_01 fails as expected.
+  - name: simulation
+  # Real ECU on the Vector interface. Frames are sent to the ECU.
+  - name: hardware
+    variables:
+      - name: time_source
+        value: external-hardware
+      - name: mapping
+        value: external-hardware

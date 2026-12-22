@@ -1,0 +1,10 @@
+# MKA conformance test as test unit for CANoe Server Edition and VS Code
+version: 2.1.0
+
+test-unit-information:
+  caption: MKA conformance test, IEEE Std 802.1X-2020
+  description: MACsec Key Agreement with a pre-shared CAK, tester acts as peer of the ECU.
+
+test-unit-implementation:
+  - source-file-path: MKA.vtesttree.yaml
+  - source-file-path: capl/MKA_TestUnit.can

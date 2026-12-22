@@ -13,6 +13,10 @@ variables
   // Ethernet application channel that is connected to the ECU (1 = "Eth 1").
   // 0 = accept every channel and send on the port of the test node.
   int  cfgChannel      = 1;
+  // Port "<network>::<port>" for network-based Ethernet, replaces cfgChannel.
+  // "" = channel-based. The test unit uses the port in MKA_TestUnit.can if this
+  // is empty.
+  char cfgEthPort[64]  = "";
   // 1 = also evaluate frames with direction Tx. Only for a dry run against an
   // ECU that is simulated inside the same CANoe configuration.
   int  cfgAcceptTxDir  = 0;

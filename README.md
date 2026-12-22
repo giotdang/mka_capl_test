@@ -2,7 +2,7 @@
 
 CAPL Test Module cho Vector CANoe 18, kiểm tra MACsec Key Agreement (MKA) của một ECU dùng CAK/CKN cài sẵn, theo IEEE 802.1X-2020. Tester đóng vai thiết bị MKA thứ hai trên link. Có 54 test case trong 7 nhóm.
 
-> **Trạng thái:** mới chạy trong mô phỏng. Chưa compile trong CANoe thật và chưa chạy với ECU thật.
+> **Trạng thái:** đã compile không lỗi bằng CANoe Server Edition 19 SP6 (cả Test Module và Test Unit). Chưa compile bằng CANoe 18, chưa chạy trong CANoe và chưa chạy với ECU thật.
 
 ## Khóa CAK/CKN
 
@@ -18,11 +18,40 @@ Report cũng không ghi CAK, khóa dẫn xuất hay SAK.
 4. Trong Test Setup, thêm một CAPL Test Module vào mạng Ethernet, chọn `capl/MKA_Conformance.can` rồi compile. Cần Option Ethernet.
 5. Lần đầu, đặt 7 tham số `cfgRunFormat` … `cfgRunRobustness` về 0 để chỉ chạy TC_MKA_1_01. Khi test này pass, đặt lại về 1 và chạy cả bộ (khoảng 14 phút).
 
+## Build và chạy từ VS Code (Test Unit)
+
+Cần CANoe Server Edition và extension Vector CANoe. Build không cần license. Khi chạy, bản 19 đòi license `CANoe /pro SE` và `CANoe /pro SE Option Basic ETH`.
+
+1. Tạo `capl/MKA_Keys.cin` như trên. Thiếu file này thì build báo lỗi.
+2. Mở thư mục repo trong VS Code. Trong khung CANoe, chọn toolset, `venvironment.yaml`, scenario và `MKA.vtestunit.yaml`.
+3. Chạy **Tasks: Run Build Task** để build, rồi chạy test từ Test Explorer.
+
+| Scenario | Ý nghĩa |
+| --- | --- |
+| `simulation` | Không dùng phần cứng. Chưa có ECU mô phỏng nên TC_MKA_1_01 fail và các test còn lại bị skip là đúng |
+| `hardware` | Gửi frame tới ECU thật qua interface Vector. Trong Vector Hardware Manager, tạo mạng `MKA` với port `Tester` |
+
+Build bằng dòng lệnh, với `Exec64` của bản Server Edition trong `PATH`:
+
+```sh
+environment-make venvironment.yaml -s simulation -o build
+test-unit-make MKA.vtestunit.yaml -e build/simulation.venvironment -o build
+canoe-se build/simulation.venvironment --test-unit build/MKA.vtestunit -o build
+```
+
+- Server Edition chỉ chạy Ethernet ở chế độ network-based. Phần gửi, nhận và bật tắt link theo port mới được compile, chưa được chạy thử.
+- Test Unit bỏ qua các tham số `cfgRun...`. Hãy chọn test trong Test Explorer.
+- **File build chứa khóa.** Đừng gửi thư mục `.vector`, `*.venvironment` hay `*.vtestunit` cho người khác. Git đã bỏ qua chúng.
+
 ## Cấu trúc
 
 | File | Nội dung |
 | --- | --- |
-| `capl/MKA_Conformance.can` | Test module: các test case và `MainTest` |
+| `capl/MKA_Conformance.can` | Test Module cho CANoe desktop: `MainTest` |
+| `capl/MKA_TestUnit.can` | Test Unit cho Server Edition và VS Code |
+| `capl/MKA_TestCases.cin` | 54 test case, dùng chung cho cả hai |
+| `MKA.vtestunit.yaml`, `MKA.vtesttree.yaml` | Mô tả Test Unit và thứ tự test |
+| `venvironment.yaml` | Môi trường mô phỏng và phần cứng |
 | `capl/MKA_Protocol.cin` | Giải mã MKPDU, tester đóng vai MKA, chèn lỗi, truy cập bus |
 | `capl/MKA_Crypto.cin` | AES, CMAC, KDF, Key Wrap viết bằng CAPL, không cần DLL |
 | `capl/MKA_Config.cin` | Mọi tham số phụ thuộc bench và ECU |
