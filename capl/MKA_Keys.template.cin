@@ -1,0 +1,21 @@
+/*@!Encoding:65001*/
+/*
+ * Template for MKA_Keys.cin. Copy this file to MKA_Keys.cin and enter the keys
+ * there. MKA_Keys.cin is SECRET: keep it on the test PC, git ignores it.
+ * Never enter real keys in this template.
+ *
+ * Enter the pre-shared CAK and CKN of the ECU as hex strings.
+ * Blanks, ':' and '-' between the digits are ignored.
+ *   CAK: 16 bytes (32 digits) or 32 bytes (64 digits)
+ *   CKN: 1 to 32 bytes (2 to 64 digits), same byte order as on the bus
+ * Neither the CAK nor any derived key or SAK is written to the report.
+ */
+includes
+{
+}
+
+variables
+{
+  char cfgCakHex[130] = "ENTER_CAK_HERE";
+  char cfgCknHex[130] = "ENTER_CKN_HERE";
+}

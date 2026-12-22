@@ -1,0 +1,1264 @@
+/*@!Encoding:65001*/
+/*
+ * MKA_Conformance.can  -  CAPL test module for CANoe 18
+ *
+ * Verifies the MACsec Key Agreement protocol (MKA) of an ECU with a
+ * pre-shared CAK against IEEE Std 802.1X-2020. The tester plays the peer.
+ *
+ * Verdicts: a violated requirement fails the test case. "Warning" steps mark
+ * behaviour that should be looked at but is not a clear violation.
+ */
+includes
+{
+  #include "MKA_Protocol.cin"
+}
+
+variables
+{
+  // ---- conditions for WaitCond ----
+  const int kCondRx         = 1;   // gWaitCount MKPDUs received
+  const int kCondPotential  = 2;   // tester listed as potential peer
+  const int kCondLive       = 3;   // tester listed as live peer
+  const int kCondListed     = 4;   // tester listed at all
+  const int kCondNoPeers    = 5;   // last MKPDU has no peers
+  const int kCondNotLive    = 6;   // last MKPDU does not list tester as live
+  const int kCondNewSak     = 7;   // ECU distributed a new valid SAK
+  const int kCondReceiving  = 8;   // ECU receives with the tester's key
+  const int kCondSecured    = 9;   // ECU receives and transmits with it
+  const int kCondRefRetired = 10;  // ECU no longer uses the reference key
+  const int kCondNewMi      = 11;  // ECU changed its MI
+
+  dword gWaitCount = 1;
+  byte  gRefMi[12];                // reference MI or key identifier
+  dword gRefKn = 0;
+  byte  gRefSak[32];
+
+  int   gDutPriority = -1;         // measured in the first test case
+  byte  gDutSci[8];
+  int   gDutFound = 0;
+}
+
+/* ------------------------------------------------------------------------ */
+/* Test helpers                                                             */
+/* ------------------------------------------------------------------------ */
+
+// Reports one check. Returns ok.
+int Check(int ok, char id[], char text[])
+{
+  if (ok)
+    TestStepPass(id, "%s", text);
+  else
+    TestStepFail(id, "%s", text);
+  return ok;
+}
+
+int CondMet(int cond)
+{
+  if (cond == kCondRx)
+    return gObsCount >= gWaitCount;
+  if (cond == kCondPotential)
+    return gObsSeenPot > 0;
+  if (cond == kCondLive)
+    return gObsSeenLive > 0;
+  if (cond == kCondListed)
+    return (gObsSeenLive > 0) || (gObsSeenPot > 0);
+  if (cond == kCondNoPeers)
+    return (gObsCount > 0) && gRxIcvOk && (gRxLiveCount == 0) && (gRxPotCount == 0);
+  if (cond == kCondNotLive)
+    return (gObsCount > 0) && gRxIcvOk && (gRxMeLive == 0);
+  if (cond == kCondNewSak)
+    return gObsNewSak > 0;
+  if (cond == kCondReceiving)
+    return gKeyValid && ((KeyState(gKeyMi, gKeyKn) & 1) != 0);
+  if (cond == kCondSecured)
+    return gKeyValid && (KeyState(gKeyMi, gKeyKn) == 3);
+  if (cond == kCondRefRetired)
+    return (gObsCount > 0) && (KeyState(gRefMi, gRefKn) == 0);
+  if (cond == kCondNewMi)
+    return (gObsCount > 0) && gRxIcvOk && (BytesEqual(gRxMi, 0, gRefMi, 0, 12) == 0);
+  return 0;
+}
+
+// Waits until the condition is met. Returns 1 if met, 0 after the timeout.
+int WaitCond(int cond, long timeoutMs)
+{
+  int64 endTime;
+
+  endTime = timeNowInt64() + (int64)timeoutMs * 1000000;
+  while (CondMet(cond) == 0)
+  {
+    if (timeNowInt64() >= endTime)
+      return 0;
+    TestWaitForTimeoutSilent(5);
+  }
+  return 1;
+}
+
+long NsToMs(int64 ns)
+{
+  return (long)(ns / 1000000);
+}
+
+long Periods(int n)
+{
+  return (long)n * (cfgHelloMs + cfgHelloTolMs);
+}
+
+// Suite the tester distributes by default
+int DefaultCs()
+{
+  if (cfgCsGcm128) return 1;
+  if (cfgCsGcm256) return 2;
+  if (cfgCsXpn128) return 3;
+  return 4;
+}
+
+void TesterDefaults()
+{
+  gTxPeriod       = cfgHelloMs;
+  gTxFreezeMn     = 0;
+  gTxPeerMode     = kPeerAuto;
+  gTxFault        = kFaultNone;
+  gTxDelayProtect = 0;
+  gTxForceDist    = 0;
+  gTxLpn          = 1;
+  gTxRole         = kRoleClient;
+  gTxPriority     = 255;
+  gTxKeyServer    = 0;
+  ParseHex(cfgTesterMac, gTxMac, 6);
+}
+
+// Common precondition: tester silent with a fresh identity, ECU without peers.
+int Precondition()
+{
+  TesterStop();
+  TesterDefaults();
+  TesterNewIdentity();
+  ObsReset();
+  if (WaitCond(kCondNoPeers, 2 * (long)cfgLifeMs + Periods(2)) == 0)
+  {
+    if (gObsCount == 0)
+      TestStepFail("Pre", "ECU sends no MKPDU");
+    else
+      TestStepFail("Pre", "ECU still lists a peer although nobody is sending");
+    return 0;
+  }
+  TestStep("Pre", "Tester silent, ECU has no peers");
+  ObsReset();
+  return 1;
+}
+
+// Tester behaves as participant that can never be Key Server.
+void SetRoleClient()
+{
+  gTxRole      = kRoleClient;
+  gTxPriority  = 255;
+  gTxKeyServer = 0;
+}
+
+// Tester has the best priority and distributes SAKs.
+void SetRoleServer(int cs)
+{
+  gTxRole      = kRoleServer;
+  gTxPriority  = 0;
+  gTxKeyServer = 1;
+  TesterNewSak(cs);
+}
+
+int CanBeServer()                    // the ECU can be Key Server
+{
+  return (gDutPriority >= 0) && (gDutPriority < 255);
+}
+
+int CanBeClient()                    // the tester can win the election
+{
+  return gDutPriority > 0;
+}
+
+// Session with the ECU as Key Server. Returns 1 if both sides use the SAK.
+int EstablishAsClient()
+{
+  SetRoleClient();
+  TesterStart();
+  if (Check(WaitCond(kCondNewSak, 2 * (long)cfgLifeMs + Periods(3)), "SAK",
+            "ECU distributes a SAK that can be unwrapped with the KEK") == 0)
+    return 0;
+  return Check(WaitCond(kCondSecured, (long)cfgLifeMs + Periods(2)), "Session",
+               "ECU receives and transmits with this SAK");
+}
+
+// Session with the tester as Key Server. Returns 1 if both sides use the SAK.
+int EstablishAsServer(int cs)
+{
+  SetRoleServer(cs);
+  TesterStart();
+  if (Check(WaitCond(kCondReceiving, (long)cfgLifeMs + Periods(3)), "SAK",
+            "ECU installs the SAK of the tester for reception") == 0)
+    return 0;
+  return Check(WaitCond(kCondSecured, Periods(3)), "Session",
+               "ECU transmits after the Key Server has started to transmit");
+}
+
+void CheckFrameQuality()
+{
+  Check(gObsFmtBad == 0, "Format", "All MKPDUs of the ECU are correctly encoded");
+  Check(gObsIcvBad == 0, "ICV", "All MKPDUs of the ECU have a correct ICV");
+  Check(gObsMnBad == 0, "MN", "The Message Number increases with every MKPDU");
+  if (gObsMnGap > 0)
+    TestStepWarning("MN", "%u times the MN increased by more than one, check for lost frames", gObsMnGap);
+}
+
+/* ------------------------------------------------------------------------ */
+/* Group 1: MKPDU format, ECU alone on the link                             */
+/* ------------------------------------------------------------------------ */
+
+testcase TC_MKA_1_01_Detect()
+{
+  TestCaseTitle("TC_MKA_1_01", "ECU sends MKPDUs");
+  TestCaseDescription("802.1X-2020 9.4, 11.11. Reads the identity of the ECU, which the other test cases use.");
+  TesterStop();
+  TesterDefaults();
+  TesterNewIdentity();
+  if (strlen(cfgDutMac) > 0)
+  {
+    if (ParseHex(cfgDutMac, gDutMac, 6) == 6)
+      gDutKnown = 1;
+    else
+      TestStepFail("Config", "cfgDutMac is not a MAC address");
+  }
+  ObsReset();
+  gWaitCount = 1;
+  if (Check(WaitCond(kCondRx, Periods(3)), "MKPDU", "ECU sends EAPOL-MKA without being addressed") == 0)
+  {
+    TestStep("Hint", "Check link, cfgChannel, cfgDutMac and whether MKA is enabled in the ECU");
+    return;
+  }
+  if (Check(gRxCknOk, "CKN", "The CKN of the ECU is the configured CKN") == 0)
+    TestStep("Hint", "Check cfgCknHex. Length received: %d, configured: %d", gRxCknLen, gCknLen);
+  if (Check(gRxIcvOk, "ICV", "The ICV can be verified with the configured CAK") == 0)
+    TestStep("Hint", "Check cfgCakHex, byte order and length");
+  if (gRxCknOk && gRxIcvOk)
+  {
+    gDutFound    = 1;
+    gDutPriority = gRxPriority;
+    BytesCopy(gDutSci, 0, gRxSci, 0, 8);
+  }
+  TestStep("ECU", "MAC %02X:%02X:%02X:%02X:%02X:%02X, Key Server Priority %d, MACsec Capability %d",
+           gDutMac[0], gDutMac[1], gDutMac[2], gDutMac[3], gDutMac[4], gDutMac[5],
+           gRxPriority, gRxCapability);
+}
+
+testcase TC_MKA_1_02_EapolHeader()
+{
+  byte group[6];
+
+  TestCaseTitle("TC_MKA_1_02", "Ethernet and EAPOL header");
+  TestCaseDescription("802.1X-2020 11.1, 11.3, 11.11. Addressing, version, packet type and body length.");
+  if (Precondition() == 0) return;
+  gWaitCount = 1;
+  if (Check(WaitCond(kCondRx, Periods(2)), "MKPDU", "MKPDU received") == 0) return;
+
+  ParseHex(cfgGroupMac, group, 6);
+  Check(BytesEqual(gRx, 0, group, 0, 6), "DA", "Destination is the configured PAE group address");
+  Check((gDutMac[0] & 1) == 0, "SA", "Source is an individual address");
+  Check(gRxEapolVer >= cfgEapolVersion, "Version", "EAPOL Protocol Version is not lower than configured");
+  Check((gRxBodyLen >= 32) && ((gRxBodyLen % 4) == 0), "Length",
+        "Packet Body Length is at least 32 and a multiple of 4");
+  Check(gRxBodyLen + 18 <= gRxFrameLen, "Length", "The packet body fits into the frame");
+  TestStep("Value", "EAPOL version %d, body length %d", gRxEapolVer, gRxBodyLen);
+}
+
+testcase TC_MKA_1_03_BasicParameterSet()
+{
+  TestCaseTitle("TC_MKA_1_03", "Basic Parameter Set");
+  TestCaseDescription("802.1X-2020 11.11.1, 9.3.1, 9.5. Version, priority, capability, SCI, Algorithm Agility and CKN.");
+  if (Precondition() == 0) return;
+  gWaitCount = 1;
+  if (Check(WaitCond(kCondRx, Periods(2)), "MKPDU", "MKPDU received") == 0) return;
+
+  Check(gRxFmtOk, "Format", "All parameter sets are correctly encoded");
+  Check(gRxVersion == cfgMkaVersion, "Version", "MKA Version Identifier is as configured");
+  Check(gRxAgilityOk, "Agility", "Algorithm Agility is 00-80-C2-01");
+  Check(gRxCknOk, "CKN", "CAK Name has the expected length and value");
+  Check(BytesEqual(gRxSci, 0, gDutMac, 0, 6), "SCI", "System Identifier in the SCI is the source address");
+  Check((gRxSci[6] != 0) || (gRxSci[7] != 0), "SCI", "Port Identifier in the SCI is not 0");
+  if (cfgDutPriority >= 0)
+    Check(gRxPriority == cfgDutPriority, "Priority", "Key Server Priority is as configured");
+  if (cfgDutCapability >= 0)
+    Check(gRxCapability == cfgDutCapability, "Capability", "MACsec Capability is as configured");
+  Check((gRxDesired == 0) || (gRxCapability > 0), "Desired",
+        "MACsec Desired is only set if MACsec is implemented");
+  TestStep("Value", "MKA version %d, priority %d, desired %d, capability %d",
+           gRxVersion, gRxPriority, gRxDesired, gRxCapability);
+  if (gRxSuites != 0)
+  {
+    TestStep("Suites", "The ECU announces: GCM-128 %d, GCM-256 %d, XPN-128 %d, XPN-256 %d",
+             gRxSuites & 1, (gRxSuites >> 1) & 1, (gRxSuites >> 2) & 1, (gRxSuites >> 3) & 1);
+    if (gRxSuites != cfgCsGcm128 + 2 * cfgCsGcm256 + 4 * cfgCsXpn128 + 8 * cfgCsXpn256)
+      TestStepWarning("Suites", "The announced suites differ from the cfgCs... settings in MKA_Config.cin");
+  }
+}
+
+testcase TC_MKA_1_04_IcvAndMessageNumber()
+{
+  TestCaseTitle("TC_MKA_1_04", "ICV, Member Identifier and Message Number");
+  TestCaseDescription("802.1X-2020 9.4.1, 9.4.2. Checked over ten MKPDUs.");
+  if (Precondition() == 0) return;
+  gWaitCount = 10;
+  if (Check(WaitCond(kCondRx, Periods(11)), "MKPDU", "Ten MKPDUs received") == 0) return;
+  CheckFrameQuality();
+  Check(gObsMiChanges == 0, "MI", "The Member Identifier does not change");
+}
+
+testcase TC_MKA_1_05_HelloTime()
+{
+  TestCaseTitle("TC_MKA_1_05", "MKA Hello Time");
+  TestCaseDescription("802.1X-2020 9.15, Table 9-3. Interval between MKPDUs of the ECU without a peer.");
+  if (Precondition() == 0) return;
+  gWaitCount = 10;
+  if (Check(WaitCond(kCondRx, Periods(11)), "MKPDU", "Ten MKPDUs received") == 0) return;
+  Check(NsToMs(gObsMaxGap) <= cfgHelloMs + cfgHelloTolMs, "Maximum", "No interval is longer than the MKA Hello Time");
+  if (NsToMs(gObsMinGap) < cfgHelloMs / 2)
+    TestStepWarning("Minimum", "At least one interval is much shorter than the MKA Hello Time");
+  TestStep("Value", "Shortest interval %d ms, longest interval %d ms", NsToMs(gObsMinGap), NsToMs(gObsMaxGap));
+}
+
+testcase TC_MKA_1_06_NoSakWithoutPeer()
+{
+  TestCaseTitle("TC_MKA_1_06", "No SAK without a live peer");
+  TestCaseDescription("802.1X-2020 9.4.3, 9.8. An ECU without a live peer neither lists peers nor distributes a SAK.");
+  if (Precondition() == 0) return;
+  gWaitCount = 4;
+  if (Check(WaitCond(kCondRx, Periods(5)), "MKPDU", "Four MKPDUs received") == 0) return;
+  Check(gObsDist == 0, "SAK", "No Distributed SAK parameter set");
+  Check((gRxLiveCount == 0) && (gRxPotCount == 0), "Peers", "Both peer lists are empty");
+}
+
+/* ------------------------------------------------------------------------ */
+/* Group 2: peer handling                                                   */
+/* ------------------------------------------------------------------------ */
+
+testcase TC_MKA_2_01_PotentialPeer()
+{
+  TestCaseTitle("TC_MKA_2_01", "New peer becomes potential peer");
+  TestCaseDescription("802.1X-2020 9.4.3. A peer that has not proven liveness is only a potential peer and gets no SAK.");
+  if (Precondition() == 0) return;
+  gTxPeerMode = kPeerNone;
+  TesterStart();
+  Check(WaitCond(kCondPotential, Periods(3)), "Potential", "ECU lists the tester in the Potential Peer List");
+  TestWaitForTimeoutSilent(Periods(2));
+  Check(gObsSeenLive == 0, "Live", "ECU does not list the tester in the Live Peer List");
+  Check(gObsDist == 0, "SAK", "ECU does not distribute a SAK");
+}
+
+testcase TC_MKA_2_02_LivePeer()
+{
+  TestCaseTitle("TC_MKA_2_02", "Peer with proof of liveness becomes live peer");
+  TestCaseDescription("802.1X-2020 9.4.3. The tester returns the current MI and MN of the ECU.");
+  if (Precondition() == 0) return;
+  gTxPeerMode = kPeerPotential;
+  TesterStart();
+  if (Check(WaitCond(kCondLive, Periods(3)), "Live", "ECU lists the tester in the Live Peer List") == 0) return;
+  Check(gRxMePot == 0, "Lists", "The tester is not in both lists at the same time");
+  Check((gRxMeMn <= gTxMn) && (gRxMeMn + 2 >= gTxMn), "MN", "ECU returns a recent MN of the tester");
+}
+
+testcase TC_MKA_2_03_OldMessageNumber()
+{
+  dword oldMn;
+
+  TestCaseTitle("TC_MKA_2_03", "Old Message Number is no proof of liveness");
+  TestCaseDescription("802.1X-2020 9.4.3. The tester returns an MN the ECU used more than two MKA Life Times ago.");
+  if (Precondition() == 0) return;
+  gWaitCount = 1;
+  if (Check(WaitCond(kCondRx, Periods(2)), "MKPDU", "MKPDU received") == 0) return;
+  oldMn = gRxMn;
+  TestWaitForTimeoutSilent(2 * (long)cfgLifeMs + cfgHelloMs);
+  gTxPeerMode = kPeerFixedMn;
+  gTxFixedMn  = oldMn;
+  ObsReset();
+  TesterStart();
+  TestWaitForTimeoutSilent(Periods(3));
+  Check(gObsSeenLive == 0, "Live", "ECU does not accept the tester as live peer");
+  gTxPeerMode = kPeerPotential;
+  Check(WaitCond(kCondLive, Periods(4)), "Control", "ECU accepts the tester with the current MN");
+}
+
+testcase TC_MKA_2_04_Replay()
+{
+  int64 lastFresh;
+
+  TestCaseTitle("TC_MKA_2_04", "Replayed MKPDUs are ignored");
+  TestCaseDescription("802.1X-2020 9.4.2, 9.4.3. MKPDUs without a new MN do not keep a peer alive.");
+  if (Precondition() == 0) return;
+  gTxPeerMode = kPeerAuto;
+  TesterStart();
+  if (Check(WaitCond(kCondLive, Periods(3)), "Live", "ECU lists the tester as live peer") == 0) return;
+  lastFresh   = gTxLastTime;
+  gTxFreezeMn = 1;
+  if (Check(WaitCond(kCondNotLive, (long)cfgLifeMs + cfgLifeTolMs + Periods(1)), "Timeout",
+            "ECU removes the peer although it still receives the replayed MKPDUs"))
+    TestStep("Value", "Removed %d ms after the last MKPDU with a new MN", NsToMs(gRxTime - lastFresh));
+}
+
+testcase TC_MKA_2_05_LifeTime()
+{
+  int64 lastTx;
+  long  notBefore, notAfter;
+
+  TestCaseTitle("TC_MKA_2_05", "MKA Life Time");
+  TestCaseDescription("802.1X-2020 9.4.3, 9.15, Table 9-3. The ECU removes a silent peer after the MKA Life Time.");
+  if (Precondition() == 0) return;
+  gTxPeerMode = kPeerAuto;
+  TesterStart();
+  if (Check(WaitCond(kCondLive, Periods(3)), "Live", "ECU lists the tester as live peer") == 0) return;
+  TestWaitForTimeoutSilent(cfgHelloMs + 100);
+  TesterStop();
+  lastTx = gTxLastTime;
+  if (Check(WaitCond(kCondNotLive, (long)cfgLifeMs + cfgLifeTolMs + Periods(1)), "Removed",
+            "ECU removes the peer not later than Life Time + one Hello Time") == 0) return;
+  notBefore = NsToMs(gObsLastLive - lastTx);
+  notAfter  = NsToMs(gRxTime - lastTx);
+  Check(notAfter >= cfgLifeMs - cfgLifeTolMs, "Not early", "ECU does not remove the peer before the MKA Life Time");
+  TestStep("Value", "Peer still live after %d ms, removed after %d ms", notBefore, notAfter);
+}
+
+testcase TC_MKA_2_06_DuplicateMi()
+{
+  TestCaseTitle("TC_MKA_2_06", "ECU chooses a new MI if its MI is used by others");
+  TestCaseDescription("802.1X-2020 9.4.2. The tester returns the MI of the ECU with an MN the ECU has not used yet.");
+  if (Precondition() == 0) return;
+  gWaitCount = 1;
+  if (Check(WaitCond(kCondRx, Periods(2)), "MKPDU", "MKPDU received") == 0) return;
+  BytesCopy(gRefMi, 0, gRxMi, 0, 12);
+  gTxPeerMode = kPeerPotential;
+  gTxFault    = kFaultDutMi;
+  TesterStart();
+  Check(WaitCond(kCondNewMi, Periods(3)), "MI", "ECU uses a new Member Identifier");
+}
+
+testcase TC_MKA_2_07_Rejoin()
+{
+  TestCaseTitle("TC_MKA_2_07", "Peer with a new MI can join again");
+  TestCaseDescription("802.1X-2020 9.4.2, 9.4.3. Simulates a restart of the peer.");
+  if (Precondition() == 0) return;
+  TesterStart();
+  if (Check(WaitCond(kCondLive, Periods(3)), "First", "ECU accepts the first identity") == 0) return;
+  TesterNewIdentity();
+  ObsReset();
+  TesterSendSoon();
+  Check(WaitCond(kCondLive, (long)cfgLifeMs + cfgLifeTolMs + Periods(3)), "Second",
+        "ECU accepts the second identity");
+}
+
+testcase TC_MKA_2_08_PeerUsesSameMi()
+{
+  TestCaseTitle("TC_MKA_2_08", "ECU chooses a new MI if a peer has the same MI");
+  TestCaseDescription("802.1X-2020 9.4.2. The tester sends the MI of the ECU as its own Member Identifier.");
+  if (Precondition() == 0) return;
+  gWaitCount = 1;
+  if (Check(WaitCond(kCondRx, Periods(2)), "MKPDU", "MKPDU received") == 0) return;
+  BytesCopy(gRefMi, 0, gRxMi, 0, 12);
+  gTxPeerMode = kPeerNone;
+  gTxFault    = kFaultSameMi;
+  TesterStart();
+  Check(WaitCond(kCondNewMi, Periods(3)), "MI", "ECU uses a new Member Identifier");
+  gTxFault    = kFaultNone;
+  gTxPeerMode = kPeerAuto;
+  ObsReset();
+  Check(WaitCond(kCondLive, Periods(5)), "Control", "ECU accepts the tester with an MI of its own");
+}
+
+/* ------------------------------------------------------------------------ */
+/* Group 3: validation of received MKPDUs                                   */
+/* ------------------------------------------------------------------------ */
+
+// The ECU must ignore the MKPDU. A correct MKPDU afterwards has to work,
+// otherwise the test would also pass with an ECU that does not listen.
+void RejectTest(int fault)
+{
+  if (Precondition() == 0) return;
+  gTxPeerMode = kPeerPotential;
+  gTxFault    = fault;
+  TesterStart();
+  TestWaitForTimeoutSilent(Periods(3));
+  Check((gObsSeenPot == 0) && (gObsSeenLive == 0), "Ignored", "ECU does not list the sender of the invalid MKPDU");
+  Check(gObsCount > 0, "Alive", "ECU still sends MKPDUs");
+  gTxFault = kFaultNone;
+  ObsReset();
+  Check(WaitCond(kCondLive, Periods(4)), "Control", "ECU accepts the same tester with correct MKPDUs");
+}
+
+// The ECU must process the MKPDU although it contains something unknown.
+void AcceptTest(int variant)
+{
+  if (Precondition() == 0) return;
+  gTxPeerMode = kPeerPotential;
+  gTxFault    = variant;
+  TesterStart();
+  Check(WaitCond(kCondLive, Periods(4)), "Accepted", "ECU lists the tester as live peer");
+}
+
+testcase TC_MKA_3_01_WrongIcv()
+{
+  TestCaseTitle("TC_MKA_3_01", "MKPDU with wrong ICV is ignored");
+  TestCaseDescription("802.1X-2020 9.4.1, 11.11.2. One bit of the ICV is changed.");
+  RejectTest(kFaultIcv);
+}
+
+testcase TC_MKA_3_02_TamperedContent()
+{
+  TestCaseTitle("TC_MKA_3_02", "MKPDU with changed content is ignored");
+  TestCaseDescription("802.1X-2020 9.4.1, 11.11.2. The Key Server Priority is changed after the ICV calculation.");
+  RejectTest(kFaultTampered);
+}
+
+testcase TC_MKA_3_03_UnknownCkn()
+{
+  TestCaseTitle("TC_MKA_3_03", "MKPDU with unknown CKN is ignored");
+  TestCaseDescription("802.1X-2020 9.3.1, 11.11.2.");
+  RejectTest(kFaultCkn);
+}
+
+testcase TC_MKA_3_04_AlgorithmAgility()
+{
+  TestCaseTitle("TC_MKA_3_04", "MKPDU with unknown Algorithm Agility is ignored");
+  TestCaseDescription("802.1X-2020 9.4.1, 11.11.2.");
+  RejectTest(kFaultAgility);
+}
+
+testcase TC_MKA_3_05_LengthNotMultipleOf4()
+{
+  TestCaseTitle("TC_MKA_3_05", "MKPDU length not a multiple of 4 is ignored");
+  TestCaseDescription("802.1X-2020 11.11.2. The ICV is correct.");
+  RejectTest(kFaultNotMult4);
+}
+
+testcase TC_MKA_3_06_TooShort()
+{
+  TestCaseTitle("TC_MKA_3_06", "MKPDU shorter than 32 octets is ignored");
+  TestCaseDescription("802.1X-2020 11.11.2.");
+  RejectTest(kFaultShort);
+}
+
+testcase TC_MKA_3_07_IndividualAddress()
+{
+  TestCaseTitle("TC_MKA_3_07", "MKPDU to an individual address is ignored");
+  TestCaseDescription("802.1X-2020 11.11.2. Destination is the MAC address of the ECU, the ICV is correct.");
+  RejectTest(kFaultUnicast);
+}
+
+testcase TC_MKA_3_08_Truncated()
+{
+  TestCaseTitle("TC_MKA_3_08", "Truncated MKPDU is ignored");
+  TestCaseDescription("802.1X-2020 11.4. Packet Body Length is larger than the received frame.");
+  RejectTest(kFaultTruncated);
+}
+
+testcase TC_MKA_3_09_PacketType()
+{
+  TestCaseTitle("TC_MKA_3_09", "MKPDU with another EAPOL packet type is ignored");
+  TestCaseDescription("802.1X-2020 11.3, 11.4. The packet type is EAPOL-Start.");
+  RejectTest(kFaultPacketType);
+}
+
+testcase TC_MKA_3_10_UnknownParameterSet()
+{
+  TestCaseTitle("TC_MKA_3_10", "Unknown parameter set is skipped");
+  TestCaseDescription("802.1X-2020 11.11.4. The rest of the MKPDU is processed.");
+  AcceptTest(kVarUnknownParam);
+}
+
+testcase TC_MKA_3_11_HigherMkaVersion()
+{
+  TestCaseTitle("TC_MKA_3_11", "Higher MKA version is accepted");
+  TestCaseDescription("802.1X-2020 11.11.4. The ECU processes the MKPDU according to its own version.");
+  AcceptTest(kVarMkaVersion);
+}
+
+testcase TC_MKA_3_12_HigherEapolVersion()
+{
+  TestCaseTitle("TC_MKA_3_12", "Higher EAPOL version is accepted");
+  TestCaseDescription("802.1X-2020 11.5.");
+  AcceptTest(kVarEapolVersion);
+}
+
+testcase TC_MKA_3_13_TrailingOctets()
+{
+  TestCaseTitle("TC_MKA_3_13", "Octets after the packet body are ignored");
+  TestCaseDescription("802.1X-2020 11.4.");
+  AcceptTest(kVarTrailing);
+}
+
+testcase TC_MKA_3_14_CknTooLong()
+{
+  TestCaseTitle("TC_MKA_3_14", "MKPDU with a CKN of 33 octets is ignored");
+  TestCaseDescription("802.1X-2020 9.3.1, 11.11.2. A CKN has 1 to 32 octets. The ICV is correct.");
+  RejectTest(kFaultCknLong);
+}
+
+testcase TC_MKA_3_15_PeerListLength()
+{
+  TestCaseTitle("TC_MKA_3_15", "Peer list with incomplete entry");
+  TestCaseDescription("802.1X-2020 11.11. A peer list has 16 octets per entry. The ECU must survive the wrong length.");
+  if (Precondition() == 0) return;
+  gTxPeerMode = kPeerPotential;
+  gTxFault    = kFaultPeerLen;
+  TesterStart();
+  TestWaitForTimeoutSilent(Periods(3));
+  Check(gObsCount > 0, "Alive", "ECU still sends MKPDUs");
+  if (gObsSeenLive > 0)
+    TestStepWarning("Live", "ECU accepts the peer list although its length is not a multiple of 16");
+  else
+    TestStep("Live", "ECU does not accept the peer list as proof of liveness");
+  gTxFault = kFaultNone;
+  ObsReset();
+  Check(WaitCond(kCondLive, Periods(5)), "Control", "ECU accepts the same tester with correct MKPDUs");
+}
+
+/* ------------------------------------------------------------------------ */
+/* Group 4: Key Server election                                             */
+/* ------------------------------------------------------------------------ */
+
+// Creates a tester address next to the ECU address: diff is -1 or +1.
+void MakeNeighbourMac(int diff)
+{
+  int i, v;
+
+  BytesCopy(gTxMac, 0, gDutSci, 0, 6);
+  for (i = 5; i >= 0; i--)
+  {
+    v = gTxMac[i] + diff;
+    if ((v >= 0) && (v <= 255))
+    {
+      gTxMac[i] = (byte)v;
+      return;
+    }
+    if (v < 0)
+      gTxMac[i] = 255;
+    else
+      gTxMac[i] = 0;
+  }
+}
+
+// The ECU must win against a tester that also offers to be Key Server.
+void ExpectDutIsServer()
+{
+  gTxRole = kRoleClient;
+  TesterStart();
+  if (Check(WaitCond(kCondNewSak, 2 * (long)cfgLifeMs + Periods(3)), "SAK", "ECU distributes the SAK") == 0) return;
+  gTxKeyServer = 0;                  // the tester accepts the ECU
+  Check(WaitCond(kCondSecured, (long)cfgLifeMs + Periods(2)), "Session", "ECU uses the SAK");
+  Check(gRxKeyServer == 1, "Key Server", "ECU sends Key Server = 1");
+}
+
+// The ECU must accept the tester as Key Server.
+void ExpectTesterIsServer(int priority)
+{
+  SetRoleServer(DefaultCs());
+  gTxPriority = priority;
+  TesterStart();
+  if (Check(WaitCond(kCondSecured, (long)cfgLifeMs + Periods(4)), "Session", "ECU uses the SAK of the tester") == 0) return;
+  ObsReset();
+  gWaitCount = 2;
+  WaitCond(kCondRx, Periods(3));
+  Check(gObsKeyServer == 0, "Key Server", "ECU sends Key Server = 0");
+  Check(gObsDist == 0, "SAK", "ECU does not distribute a SAK");
+}
+
+testcase TC_MKA_4_01_DutWinsByPriority()
+{
+  TestCaseTitle("TC_MKA_4_01", "ECU with better priority becomes Key Server");
+  TestCaseDescription("802.1X-2020 9.5. The priority value of the tester is higher, which means less preferred.");
+  if (Precondition() == 0) return;
+  gTxPriority  = gDutPriority + 1;
+  gTxKeyServer = 1;
+  if (gTxPriority == 255)
+    gTxKeyServer = 0;                // 255 = can never be Key Server
+  ExpectDutIsServer();
+}
+
+testcase TC_MKA_4_02_TesterWinsByPriority()
+{
+  TestCaseTitle("TC_MKA_4_02", "ECU accepts a Key Server with better priority");
+  TestCaseDescription("802.1X-2020 9.5. The priority value of the tester is lower by one.");
+  if (Precondition() == 0) return;
+  ExpectTesterIsServer(gDutPriority - 1);
+}
+
+testcase TC_MKA_4_03_DutWinsBySci()
+{
+  TestCaseTitle("TC_MKA_4_03", "Same priority, ECU has the lower SCI");
+  TestCaseDescription("802.1X-2020 9.5. The participant with the lowest SCI becomes Key Server.");
+  if (Precondition() == 0) return;
+  MakeNeighbourMac(1);
+  gTxPriority  = gDutPriority;
+  gTxKeyServer = 1;
+  ExpectDutIsServer();
+}
+
+testcase TC_MKA_4_04_TesterWinsBySci()
+{
+  TestCaseTitle("TC_MKA_4_04", "Same priority, tester has the lower SCI");
+  TestCaseDescription("802.1X-2020 9.5. The participant with the lowest SCI becomes Key Server.");
+  if (Precondition() == 0) return;
+  MakeNeighbourMac(-1);
+  ExpectTesterIsServer(gDutPriority);
+}
+
+/* ------------------------------------------------------------------------ */
+/* Group 5: ECU as Key Server                                               */
+/* ------------------------------------------------------------------------ */
+
+int CsEnabled(int cs)
+{
+  switch (cs)
+  {
+    case 1: return cfgCsGcm128;
+    case 2: return cfgCsGcm256;
+    case 3: return cfgCsXpn128;
+    case 4: return cfgCsXpn256;
+  }
+  return 0;
+}
+
+// With an XPN suite the upper PN halves are sent in the XPN parameter set.
+void CheckXpnSet(int cs)
+{
+  if (CsIsXpn(cs))
+    Check(gRxHasXpn, "XPN", "ECU sends the XPN parameter set together with SAK Use");
+}
+
+testcase TC_MKA_5_01_DistributedSak()
+{
+  int i, nonZero;
+
+  TestCaseTitle("TC_MKA_5_01", "Content of the Distributed SAK parameter set");
+  TestCaseDescription("802.1X-2020 9.8, 11.11.1. Key Wrap, cipher suite, Key Number and confidentiality offset.");
+  if (Precondition() == 0) return;
+  gDistBad = 0;
+  if (EstablishAsClient() == 0)
+  {
+    if (gDistBad > 0)
+      TestStep("Hint", "A Distributed SAK was received but the Key Wrap or the cipher suite is invalid");
+    return;
+  }
+  Check(gDistBad == 0, "Key Wrap", "No SAK with a wrong Key Wrap or cipher suite was received");
+  Check(CsEnabled(gDistCs), "Cipher suite", "The cipher suite is one of the configured suites");
+  if (cfgCsAsKeyServer > 0)
+    Check(gDistCs == cfgCsAsKeyServer, "Cipher suite", "The cipher suite is the expected one");
+  Check(gDistKn >= 1, "KN", "The Key Number is not 0");
+  nonZero = 0;
+  for (i = 0; i < gDistSakLen; i++)
+    if (gDistSak[i] != 0)
+      nonZero = 1;
+  Check(nonZero, "SAK", "The SAK is not all zero");
+  Check((CsIsXpn(gDistCs) == 0) || (gDistOffset < 2), "Offset", "No confidentiality offset 30 or 50 with an XPN suite");
+  TestStep("Value", "Cipher suite 00-80-C2-00-01-00-00-%02X, KN %u, AN %d, confidentiality offset code %d",
+           gDistCs, gDistKn, gDistAn, gDistOffset);
+}
+
+testcase TC_MKA_5_02_SakUse()
+{
+  TestCaseTitle("TC_MKA_5_02", "MACsec SAK Use of the Key Server");
+  TestCaseDescription("802.1X-2020 9.10, 11.11.1. The ECU reports the distributed key and its AN.");
+  if (Precondition() == 0) return;
+  if (EstablishAsClient() == 0) return;
+  Check(KeyAn(gDistMi, gDistKn) == gDistAn, "AN", "The AN in SAK Use is the distributed AN");
+  ObsReset();
+  gWaitCount = 3;
+  if (Check(WaitCond(kCondRx, Periods(4)), "MKPDU", "Three more MKPDUs received") == 0) return;
+  Check(KeyState(gKeyMi, gKeyKn) == 3, "Stable", "The key stays in use");
+  CheckXpnSet(gDistCs);
+  Check(gObsNewSak == 0, "Stable", "No new SAK without a reason");
+}
+
+testcase TC_MKA_5_03_FreshSak()
+{
+  int n, oldAn, sameMi;
+
+  TestCaseTitle("TC_MKA_5_03", "Fresh SAK for every new session");
+  TestCaseDescription("802.1X-2020 9.8, 9.8.1. The peer leaves and joins with a new MI, two times.");
+  if (Precondition() == 0) return;
+  if (EstablishAsClient() == 0) return;
+  for (n = 0; n < 2; n++)
+  {
+    BytesCopy(gRefMi, 0, gDistMi, 0, 12);
+    BytesCopy(gRefSak, 0, gDistSak, 0, 32);
+    gRefKn = gDistKn;
+    oldAn  = gDistAn;
+    if (Precondition() == 0) return;
+    if (EstablishAsClient() == 0) return;
+    Check(BytesEqual(gRefSak, 0, gDistSak, 0, 16) == 0, "SAK", "The SAK differs from the previous one");
+    sameMi = BytesEqual(gRefMi, 0, gDistMi, 0, 12);
+    Check((sameMi == 0) || (gDistKn > gRefKn), "KI", "The Key Identifier was not used before");
+    if (sameMi && (gDistAn == oldAn))
+      TestStepWarning("AN", "The ECU uses the same AN for consecutive SAKs");
+  }
+}
+
+testcase TC_MKA_5_04_PnExhaustion()
+{
+  dword oldKn;
+  int   oldAn;
+
+  TestCaseTitle("TC_MKA_5_04", "New SAK before the PN is exhausted");
+  TestCaseDescription("802.1X-2020 9.8. The tester reports a Lowest Acceptable PN above PendingPNExhaustion, 0xC0000000.");
+  if (Precondition() == 0) return;
+  if (EstablishAsClient() == 0) return;
+  if (CsIsXpn(gDistCs))
+  {
+    // the 32 bit limit does not apply, the upper half reported here is 0
+    ObsReset();
+    gTxLpn = 0xC0000001;
+    TesterSendSoon();
+    TestWaitForTimeoutSilent((long)cfgLifeMs + Periods(2));
+    Check(gObsNewSak == 0, "No rekey", "With an XPN suite the ECU does not apply the 32 bit limit");
+    Check(KeyState(gKeyMi, gKeyKn) == 3, "Session", "The SAK is still in use");
+    return;
+  }
+  // a Key Server may wait one MKA Life Time between two SAKs
+  TestWaitForTimeoutSilent(cfgLifeMs);
+  oldKn = gDistKn;
+  oldAn = gDistAn;
+  BytesCopy(gRefMi, 0, gDistMi, 0, 12);
+  gRefKn = oldKn;
+  ObsReset();
+  gTxLpn = 0xC0000001;
+  TesterSendSoon();
+  if (Check(WaitCond(kCondNewSak, (long)cfgLifeMs + Periods(2)), "Rekey", "ECU distributes a new SAK") == 0) return;
+  Check(gDistKn == oldKn + 1, "KN", "The Key Number increases by one");
+  Check(gDistAn != oldAn, "AN", "The new SAK uses another AN than the SAK in use");
+  Check(WaitCond(kCondSecured, (long)cfgLifeMs + Periods(2)), "Session", "ECU uses the new SAK");
+  Check(WaitCond(kCondRefRetired, (long)cfgRetireMs + cfgLifeTolMs + Periods(1)), "Retired", "ECU stops using the old SAK");
+}
+
+testcase TC_MKA_5_05_ForeignSak()
+{
+  TestCaseTitle("TC_MKA_5_05", "SAK of a peer that is not Key Server is ignored");
+  TestCaseDescription("802.1X-2020 9.8. The ECU is Key Server, the tester nevertheless distributes a SAK.");
+  if (Precondition() == 0) return;
+  if (EstablishAsClient() == 0) return;
+  TesterNewSak(DefaultCs());
+  gTxForceDist = 1;
+  ObsReset();
+  TesterSendSoon();
+  TestWaitForTimeoutSilent(Periods(2));
+  Check(gObsForeignKi == 0, "SAK", "ECU does not use the key of the tester");
+  Check(gObsCount > 0, "Alive", "ECU still sends MKPDUs");
+}
+
+/* ------------------------------------------------------------------------ */
+/* Group 6: ECU as Key Client                                               */
+/* ------------------------------------------------------------------------ */
+
+void ClientSession(int cs)
+{
+  if (Precondition() == 0) return;
+  if (EstablishAsServer(cs) == 0) return;
+  Check(KeyAn(gKeyMi, gKeyKn) == gKeyAn, "AN", "The AN in SAK Use is the distributed AN");
+  Check(gObsDist == 0, "Key Server", "ECU does not distribute a SAK itself");
+  CheckXpnSet(cs);
+  CheckFrameQuality();
+}
+
+testcase TC_MKA_6_01_Gcm128()
+{
+  TestCaseTitle("TC_MKA_6_01", "Installation of a GCM-AES-128 SAK");
+  TestCaseDescription("802.1X-2020 9.7, 9.8, 9.10.");
+  ClientSession(1);
+}
+
+testcase TC_MKA_6_02_Gcm256()
+{
+  TestCaseTitle("TC_MKA_6_02", "Installation of a GCM-AES-256 SAK");
+  TestCaseDescription("802.1X-2020 9.7, 9.8, 9.10.");
+  ClientSession(2);
+}
+
+testcase TC_MKA_6_03_Xpn128()
+{
+  TestCaseTitle("TC_MKA_6_03", "Installation of a GCM-AES-XPN-128 SAK");
+  TestCaseDescription("802.1X-2020 9.7, 9.8, 9.10.");
+  ClientSession(3);
+}
+
+testcase TC_MKA_6_04_Xpn256()
+{
+  TestCaseTitle("TC_MKA_6_04", "Installation of a GCM-AES-XPN-256 SAK");
+  TestCaseDescription("802.1X-2020 9.7, 9.8, 9.10.");
+  ClientSession(4);
+}
+
+testcase TC_MKA_6_05_TransmitOrder()
+{
+  TestCaseTitle("TC_MKA_6_05", "ECU transmits only after the Key Server");
+  TestCaseDescription("802.1X-2020 9.10, 12.4. The tester delays its own transmission with the new SAK.");
+  if (Precondition() == 0) return;
+  if (EstablishAsServer(DefaultCs()) == 0) return;
+
+  // The first SAK of a session may be used at once, so the second one is checked.
+  TestWaitForTimeoutSilent((long)cfgRetireMs + cfgHelloMs);
+  TesterNewSak(DefaultCs());
+  gKeyHold = 1;
+  TesterSendSoon();
+  if (Check(WaitCond(kCondReceiving, Periods(3)), "Receive", "ECU receives with the new SAK") == 0) return;
+  // The CP state machine starts to transmit after MKA Life Time at the latest.
+  TestWaitForTimeoutSilent(cfgHelloMs + 500);
+  Check((KeyState(gKeyMi, gKeyKn) & 2) == 0, "Hold", "ECU does not transmit with the new SAK yet");
+  gKeyHold = 0;
+  Check(WaitCond(kCondSecured, Periods(3)), "Transmit", "ECU transmits after the tester reports transmission");
+}
+
+testcase TC_MKA_6_06_Rekey()
+{
+  int n;
+
+  TestCaseTitle("TC_MKA_6_06", "Change of the SAK during a session");
+  TestCaseDescription("802.1X-2020 9.8, 9.10, 9.15. Five new SAKs, so that every AN is used and reused. The old SAK is retired.");
+  if (Precondition() == 0) return;
+  if (EstablishAsServer(DefaultCs()) == 0) return;
+  for (n = 0; n < 5; n++)
+  {
+    TestWaitForTimeoutSilent((long)cfgRetireMs + cfgHelloMs);
+    BytesCopy(gRefMi, 0, gKeyMi, 0, 12);
+    gRefKn = gKeyKn;
+    TesterNewSak(DefaultCs());
+    ObsReset();
+    TesterSendSoon();
+    TestStep("Rekey", "Distribute KN %u with AN %d", gKeyKn, gKeyAn);
+    if (Check(WaitCond(kCondSecured, Periods(5)), "Session", "ECU uses the new SAK") == 0) return;
+    Check(KeyAn(gKeyMi, gKeyKn) == gKeyAn, "AN", "The AN in SAK Use is the distributed AN");
+    Check(WaitCond(kCondRefRetired, (long)cfgRetireMs + cfgLifeTolMs + Periods(1)), "Retired", "ECU stops using the old SAK");
+    Check(gObsSeenLive == gObsCount, "Live", "The tester stays a live peer during the change");
+  }
+}
+
+// The SAK of the tester must not be installed.
+void BadSakTest(int fault)
+{
+  if (Precondition() == 0) return;
+  SetRoleServer(DefaultCs());
+  gTxFault = fault;
+  TesterStart();
+  if (Check(WaitCond(kCondLive, Periods(3)), "Live", "ECU lists the tester as live peer") == 0) return;
+  TestWaitForTimeoutSilent(Periods(2));
+  Check(gObsForeignKi == 0, "SAK", "ECU does not use the invalid SAK");
+  // positive control with a new identity
+  if (Precondition() == 0) return;
+  EstablishAsServer(DefaultCs());
+}
+
+testcase TC_MKA_6_07_WrongKeyWrap()
+{
+  TestCaseTitle("TC_MKA_6_07", "SAK with wrong Key Wrap is not installed");
+  TestCaseDescription("802.1X-2020 9.8.2, RFC 3394. The ICV of the MKPDU is correct.");
+  BadSakTest(kFaultKeyWrap);
+}
+
+testcase TC_MKA_6_08_UnknownCipherSuite()
+{
+  TestCaseTitle("TC_MKA_6_08", "SAK for an unknown cipher suite is not installed");
+  TestCaseDescription("802.1X-2020 9.7, 11.11.1.");
+  BadSakTest(kFaultCipher);
+}
+
+testcase TC_MKA_6_09_KeyServerLost()
+{
+  TestCaseTitle("TC_MKA_6_09", "Key Server disappears and returns");
+  TestCaseDescription("802.1X-2020 9.4.3, 9.14. The ECU removes the Key Server after the MKA Life Time and joins the new session.");
+  if (Precondition() == 0) return;
+  if (EstablishAsServer(DefaultCs()) == 0) return;
+  ObsReset();
+  TesterStop();
+  Check(WaitCond(kCondNotLive, (long)cfgLifeMs + cfgLifeTolMs + Periods(1)), "Removed", "ECU removes the Key Server");
+  if (Precondition() == 0) return;
+  EstablishAsServer(DefaultCs());
+}
+
+testcase TC_MKA_6_10_RepeatedSak()
+{
+  TestCaseTitle("TC_MKA_6_10", "SAK in use is distributed again");
+  TestCaseDescription("802.1X-2020 9.8, 9.10. The Key Server repeats the Distributed SAK with the same KI, the key is not installed again.");
+  if (Precondition() == 0) return;
+  if (EstablishAsServer(DefaultCs()) == 0) return;
+  TestWaitForTimeoutSilent((long)cfgRetireMs + cfgHelloMs);
+  gTxForceDist = 1;
+  ObsReset();
+  TesterSendSoon();
+  TestWaitForTimeoutSilent(Periods(4));
+  Check(KeyState(gKeyMi, gKeyKn) == 3, "Session", "The SAK stays in use");
+  Check(gObsMiChanges == 0, "MI", "The Member Identifier does not change");
+  Check((gObsCount > 0) && (gObsSeenLive == gObsCount), "Live", "The tester stays a live peer");
+}
+
+testcase TC_MKA_6_11_SakWithoutLiveness()
+{
+  TestCaseTitle("TC_MKA_6_11", "SAK of a peer that is not live is not installed");
+  TestCaseDescription("802.1X-2020 9.4.3, 9.8. The tester distributes a SAK without a peer list, so it has not proven liveness.");
+  if (Precondition() == 0) return;
+  SetRoleServer(DefaultCs());
+  gTxPeerMode  = kPeerNone;
+  gTxForceDist = 1;
+  TesterStart();
+  TestWaitForTimeoutSilent(Periods(4));
+  Check(gObsCount > 0, "Alive", "ECU still sends MKPDUs");
+  Check(gObsForeignKi == 0, "SAK", "ECU does not use the SAK");
+  // positive control with a new identity
+  if (Precondition() == 0) return;
+  EstablishAsServer(DefaultCs());
+}
+
+testcase TC_MKA_6_12_SakLength()
+{
+  TestCaseTitle("TC_MKA_6_12", "Distributed SAK with wrong length is not installed");
+  TestCaseDescription("802.1X-2020 9.8.2, 11.11.1. The wrapped key is 4 octets too short, the ICV is correct.");
+  BadSakTest(kFaultSakLen);
+}
+
+/* ------------------------------------------------------------------------ */
+/* Group 7: robustness and timing                                           */
+/* ------------------------------------------------------------------------ */
+
+testcase TC_MKA_7_01_SetupTime()
+{
+  int   ok;
+  long  ms;
+
+  TestCaseTitle("TC_MKA_7_01", "Time until the SAK is in use");
+  TestCaseDescription("Measured from the first MKPDU of the tester. The standard defines no limit, see cfgMaxSetupMs.");
+  if (Precondition() == 0) return;
+  if (CanBeClient())
+    ok = EstablishAsServer(DefaultCs());
+  else
+    ok = EstablishAsClient();
+  if (ok == 0) return;
+  ms = NsToMs(gRxTime - gTxFirstTime);
+  TestStep("Value", "ECU transmits with the SAK after %d ms", ms);
+  if (cfgMaxSetupMs > 0)
+    Check(ms <= cfgMaxSetupMs, "Limit", "The setup time is within the configured limit");
+}
+
+testcase TC_MKA_7_02_Stability()
+{
+  int ok;
+
+  TestCaseTitle("TC_MKA_7_02", "Stable session");
+  TestCaseDescription("802.1X-2020 9.4, 9.15. Hello interval, ICV, MN and key usage during cfgStabilityMs.");
+  if (Precondition() == 0) return;
+  if (CanBeClient())
+    ok = EstablishAsServer(DefaultCs());
+  else
+    ok = EstablishAsClient();
+  if (ok == 0) return;
+  ObsReset();
+  TestWaitForTimeoutSilent(cfgStabilityMs);
+  CheckFrameQuality();
+  Check((gObsCount > 0) && (NsToMs(gObsMaxGap) <= cfgHelloMs + cfgHelloTolMs), "Hello",
+        "No interval is longer than the MKA Hello Time");
+  Check(gObsSeenLive == gObsCount, "Live", "The tester is always listed as live peer");
+  Check(gObsMiChanges == 0, "MI", "The Member Identifier does not change");
+  Check(gObsNewSak == 0, "SAK", "No unexpected new SAK");
+  Check(KeyState(gKeyMi, gKeyKn) == 3, "Session", "The SAK is still in use");
+  TestStep("Value", "%u MKPDUs, longest interval %d ms, %u MACsec frames of the ECU",
+           gObsCount, NsToMs(gObsMaxGap), gObsMacsec);
+}
+
+testcase TC_MKA_7_03_DelayProtection()
+{
+  TestCaseTitle("TC_MKA_7_03", "Bounded Hello Time with delay protection");
+  TestCaseDescription("802.1X-2020 9.10.1, 9.15. The Key Server requests delay protection.");
+  if (Precondition() == 0) return;
+  gTxDelayProtect = 1;
+  gTxPeriod       = cfgBoundedMs;
+  if (EstablishAsServer(DefaultCs()) == 0) return;
+  ObsReset();
+  gWaitCount = 10;
+  if (Check(WaitCond(kCondRx, 11 * (long)(cfgBoundedMs + cfgHelloTolMs)), "MKPDU", "Ten MKPDUs received in time") == 0) return;
+  Check(NsToMs(gObsMaxGap) <= cfgBoundedMs + cfgHelloTolMs, "Hello", "No interval is longer than the MKA Bounded Hello Time");
+  Check(gRxDelayProtect == 1, "Flag", "ECU sets Delay Protect in SAK Use");
+}
+
+testcase TC_MKA_7_04_LinkRestart()
+{
+  dword oldMn;
+
+  TestCaseTitle("TC_MKA_7_04", "Session after a link interruption");
+  TestCaseDescription("802.1X-2020 9.4.2, 9.14. The pair of MI and MN is never reused and a new session is possible.");
+  if (Precondition() == 0) return;
+  gWaitCount = 1;
+  if (Check(WaitCond(kCondRx, Periods(2)), "MKPDU", "MKPDU received") == 0) return;
+  BytesCopy(gRefMi, 0, gRxMi, 0, 12);
+  oldMn = gRxMn;
+  if (Check(EthSetLink(0) == 0, "Link", "Link switched off") == 0) return;
+  TestWaitForTimeoutSilent(2000);
+  ObsReset();
+  if (Check(EthSetLink(1) == 0, "Link", "Link switched on") == 0) return;
+  if (Check(WaitCond(kCondRx, 10000 + Periods(2)), "MKPDU", "ECU sends MKPDUs after the interruption") == 0) return;
+  if (BytesEqual(gRxMi, 0, gRefMi, 0, 12))
+    Check(gRxMn > oldMn, "MN", "ECU kept its MI and continues with a higher MN");
+  else
+  {
+    TestStepPass("MI", "ECU uses a new Member Identifier");
+    if (gRxMn > 5)
+      TestStepWarning("MN", "First received MN of the new MI is %u, expected a value close to 1", gRxMn);
+  }
+  if (CanBeClient())
+    EstablishAsServer(DefaultCs());
+  else
+    EstablishAsClient();
+}
+
+/* ------------------------------------------------------------------------ */
+/* Test sequence                                                            */
+/* ------------------------------------------------------------------------ */
+
+void MainTest()
+{
+  TestModuleTitle("MKA conformance test, IEEE Std 802.1X-2020");
+  TestModuleDescription("MACsec Key Agreement with a pre-shared CAK, tester acts as peer of the ECU.");
+
+  if (MkaInitKeys() == 0)
+  {
+    write("MKA test: CAK or CKN in MKA_Keys.cin is missing or invalid. Test aborted.");
+    TestSetVerdictModule(1);
+    return;
+  }
+
+  TestGroupBegin("1", "MKPDU format");
+  TC_MKA_1_01_Detect();
+  if ((gDutFound == 0) || (gDutPriority < 0))
+  {
+    write("MKA test: no valid MKPDU of the ECU. Test aborted, see TC_MKA_1_01.");
+    TestGroupEnd();
+    return;
+  }
+  if (cfgRunFormat)
+  {
+    TC_MKA_1_02_EapolHeader();
+    TC_MKA_1_03_BasicParameterSet();
+    TC_MKA_1_04_IcvAndMessageNumber();
+    TC_MKA_1_05_HelloTime();
+    TC_MKA_1_06_NoSakWithoutPeer();
+  }
+  TestGroupEnd();
+
+  if (cfgRunPeers)
+  {
+    TestGroupBegin("2", "Peer handling");
+    TC_MKA_2_01_PotentialPeer();
+    TC_MKA_2_02_LivePeer();
+    TC_MKA_2_03_OldMessageNumber();
+    TC_MKA_2_04_Replay();
+    TC_MKA_2_05_LifeTime();
+    TC_MKA_2_06_DuplicateMi();
+    TC_MKA_2_07_Rejoin();
+    TC_MKA_2_08_PeerUsesSameMi();
+    TestGroupEnd();
+  }
+
+  if (cfgRunNegative)
+  {
+    TestGroupBegin("3", "Validation of received MKPDUs");
+    TC_MKA_3_01_WrongIcv();
+    TC_MKA_3_02_TamperedContent();
+    TC_MKA_3_03_UnknownCkn();
+    TC_MKA_3_04_AlgorithmAgility();
+    TC_MKA_3_05_LengthNotMultipleOf4();
+    TC_MKA_3_06_TooShort();
+    TC_MKA_3_07_IndividualAddress();
+    TC_MKA_3_08_Truncated();
+    TC_MKA_3_09_PacketType();
+    TC_MKA_3_10_UnknownParameterSet();
+    TC_MKA_3_11_HigherMkaVersion();
+    TC_MKA_3_12_HigherEapolVersion();
+    TC_MKA_3_13_TrailingOctets();
+    TC_MKA_3_14_CknTooLong();
+    TC_MKA_3_15_PeerListLength();
+    TestGroupEnd();
+  }
+
+  if (cfgRunElection)
+  {
+    TestGroupBegin("4", "Key Server election");
+    if (CanBeServer())
+      TC_MKA_4_01_DutWinsByPriority();
+    else
+      TestCaseSkipped("TC_MKA_4_01", "ECU priority 255, never Key Server");
+    if (CanBeClient())
+      TC_MKA_4_02_TesterWinsByPriority();
+    else
+      TestCaseSkipped("TC_MKA_4_02", "ECU priority 0, always preferred");
+    if (CanBeServer())
+    {
+      TC_MKA_4_03_DutWinsBySci();
+      TC_MKA_4_04_TesterWinsBySci();
+    }
+    else
+    {
+      TestCaseSkipped("TC_MKA_4_03", "ECU priority 255, never Key Server");
+      TestCaseSkipped("TC_MKA_4_04", "ECU priority 255, never Key Server");
+    }
+    TestGroupEnd();
+  }
+
+  if (cfgRunKeyServer)
+  {
+    TestGroupBegin("5", "ECU as Key Server");
+    if (CanBeServer())
+    {
+      TC_MKA_5_01_DistributedSak();
+      TC_MKA_5_02_SakUse();
+      TC_MKA_5_03_FreshSak();
+      TC_MKA_5_04_PnExhaustion();
+      TC_MKA_5_05_ForeignSak();
+    }
+    else
+      TestCaseSkipped("TC_MKA_5_xx", "ECU priority 255, never Key Server");
+    TestGroupEnd();
+  }
+
+  if (cfgRunKeyClient)
+  {
+    TestGroupBegin("6", "ECU as Key Client");
+    if (CanBeClient())
+    {
+      if (cfgCsGcm128) TC_MKA_6_01_Gcm128();
+      else TestCaseSkipped("TC_MKA_6_01", "GCM-AES-128 not configured");
+      if (cfgCsGcm256) TC_MKA_6_02_Gcm256();
+      else TestCaseSkipped("TC_MKA_6_02", "GCM-AES-256 not configured");
+      if (cfgCsXpn128) TC_MKA_6_03_Xpn128();
+      else TestCaseSkipped("TC_MKA_6_03", "GCM-AES-XPN-128 not configured");
+      if (cfgCsXpn256) TC_MKA_6_04_Xpn256();
+      else TestCaseSkipped("TC_MKA_6_04", "GCM-AES-XPN-256 not configured");
+      TC_MKA_6_05_TransmitOrder();
+      TC_MKA_6_06_Rekey();
+      TC_MKA_6_07_WrongKeyWrap();
+      TC_MKA_6_08_UnknownCipherSuite();
+      TC_MKA_6_09_KeyServerLost();
+      TC_MKA_6_10_RepeatedSak();
+      TC_MKA_6_11_SakWithoutLiveness();
+      TC_MKA_6_12_SakLength();
+    }
+    else
+      TestCaseSkipped("TC_MKA_6_xx", "ECU priority 0, always preferred");
+    TestGroupEnd();
+  }
+
+  if (cfgRunRobustness)
+  {
+    TestGroupBegin("7", "Robustness and timing");
+    TC_MKA_7_01_SetupTime();
+    TC_MKA_7_02_Stability();
+    if (cfgDelayProtect && CanBeClient())
+      TC_MKA_7_03_DelayProtection();
+    else
+      TestCaseSkipped("TC_MKA_7_03", "Delay protection not configured");
+    if (cfgAllowLinkToggle)
+      TC_MKA_7_04_LinkRestart();
+    else
+      TestCaseSkipped("TC_MKA_7_04", "Link control not allowed by cfgAllowLinkToggle");
+    TestGroupEnd();
+  }
+  TesterStop();
+}

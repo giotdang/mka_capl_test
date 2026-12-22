@@ -1,0 +1,17 @@
+# Real CAK/CKN of the ECU: never commit
+MKA_Keys.cin
+MKA_Keys*.cin
+!MKA_Keys.template.cin
+
+# Self-test output
+selftest/build/
+selftest/build_technica/
+__pycache__/
+*.pcap
+*.log
+
+# CANoe output
+*.cbf
+*.blf
+*.asc
+*.vtestreport

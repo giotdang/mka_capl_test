@@ -1,0 +1,38 @@
+"""Adds switchable defects (dut_bug) to a copy of the wpa_supplicant KaY."""
+import sys,os
+d=sys.argv[1]; k=open(d+'/ieee802_1x_kay.c').read(); c=open(d+'/ieee802_1x_cp.c').read()
+def r(s,a,b,n=1):
+    assert s.count(a)>=1,(a,s.count(a)); return s.replace(a,b,n)
+k=r(k,'#include "ieee802_1x_kay_i.h"\n','#include "ieee802_1x_kay_i.h"\nextern int dut_bug;\n')
+c=r(c,'#include "pae/ieee802_1x_kay.h"\n','#include "pae/ieee802_1x_kay.h"\nextern int dut_bug;\n') if '#include "pae/ieee802_1x_kay.h"\n' in c else r(c,'#include "ieee802_1x_kay.h"\n','#include "ieee802_1x_kay.h"\nextern int dut_bug;\n')
+k=r(k,'''	if (os_memcmp_const(msg_icv, icv,
+			    mka_alg_tbl[kay->mka_algindex].icv_len) != 0) {''','''	if (dut_bug != 1 && os_memcmp_const(msg_icv, icv,
+			    mka_alg_tbl[kay->mka_algindex].icv_len) != 0) {''')
+k=r(k,'} else if (peer->mn < be_to_host32(body->actor_mn)) {','} else if (dut_bug == 2 || peer->mn < be_to_host32(body->actor_mn)) {')
+k=r(k,'	if (os_memcmp(body->algo_agility, mka_algo_agility,\n		      sizeof(body->algo_agility)) != 0) {','	if (dut_bug != 3 && os_memcmp(body->algo_agility, mka_algo_agility,\n		      sizeof(body->algo_agility)) != 0) {')
+k=r(k,'if (!ether_addr_equal(eth_hdr->dest, pae_group_addr)) {','if (dut_bug != 4 && !ether_addr_equal(eth_hdr->dest, pae_group_addr)) {')
+k=r(k,'if ((mka_msg_len % 4) != 0) {','if (dut_bug != 5 && (mka_msg_len % 4) != 0) {')
+k=k.replace('MKA_LIFE_TIME / 1000','(dut_bug==6?12000:dut_bug==26?2000:MKA_LIFE_TIME) / 1000')
+k=r(k,'if (priority_comparison < 0) {','if (dut_bug == 8 ? priority_comparison > 0 : priority_comparison < 0) {')
+k=r(k,'	sa_key->key = key;\n','	if (dut_bug == 9) os_memset(key, 0x55, key_len);\n	sa_key->key = key;\n')
+k=r(k,'is_key_server && lpn > kay->pn_exhaustion','is_key_server && dut_bug != 10 && lpn > kay->pn_exhaustion')
+k=r(k,'peer_mn > participant->mn &&','dut_bug != 11 && peer_mn > participant->mn &&',9)
+k=r(k,'	if (participant->is_key_server) {\n		wpa_printf(MSG_ERROR,\n			   "KaY: Reject','	if (dut_bug != 12 && participant->is_key_server) {\n		wpa_printf(MSG_ERROR,\n			   "KaY: Reject')
+k=r(k,'	if (!sci_equal(&kay->key_server_sci, &peer->sci)) {','	if (dut_bug != 12 && !sci_equal(&kay->key_server_sci, &peer->sci)) {')
+c=r(c,'	sm->retire_when = sm->orx ? sm->retire_delay : 0;','	sm->retire_when = dut_bug == 14 ? 60000 : sm->orx ? sm->retire_delay : 0;')
+c=r(c,'if (sm->server_transmitting ||','if (dut_bug == 15 || sm->server_transmitting ||')
+k=r(k,'				if (mn == participant->mn ||','				if (dut_bug == 16 || mn == participant->mn ||')
+k=r(k,'	if (aes_unwrap(participant->kek.key, participant->kek.len,\n		       sak_len >> 3, wrap_sak, unwrap_sak)) {','	if (aes_unwrap(participant->kek.key, participant->kek.len,\n		       sak_len >> 3, wrap_sak, unwrap_sak) && dut_bug != 18) {')
+k=r(k,'	i_in_peerlist = ieee802_1x_mka_i_in_peerlist(participant, pos,\n						     left_len);','	i_in_peerlist = ieee802_1x_mka_i_in_peerlist(participant, pos,\n						     left_len);\n	if (dut_bug == 21) i_in_peerlist = true;')
+k=r(k,'	participant->mn = participant->mn + 1;','	if (dut_bug != 23 || participant->mn == 0) participant->mn = participant->mn + 1;')
+i=k.index('ieee802_1x_kay_get_participant(struct'); j=k.index('{',i)
+k=k[:j+1]+'\n	if (dut_bug == 19 && !dl_list_empty(&kay->participant_list)) return dl_list_first(&kay->participant_list, struct ieee802_1x_mka_participant, list);'+k[j+1:]
+k=r(k,'	if (os_memcmp(body->actor_mi, participant->mi, MI_LEN) == 0) {','	if (dut_bug != 28 && os_memcmp(body->actor_mi, participant->mi, MI_LEN) == 0) {')
+k=r(k,'	if (ckn_len < 1 || ckn_len > MAX_CKN_LEN) {','	if (dut_bug != 29 && (ckn_len < 1 || ckn_len > MAX_CKN_LEN)) {')
+k=k.replace('if (dut_bug == 19 && !dl','if ((dut_bug == 19 || (dut_bug == 29 && len > 32)) && !dl')
+k=r(k,'				   "KaY: SAK has already been installed - do not set it again");','				   "KaY: SAK has already been installed - do not set it again");\n			if (dut_bug == 30) reset_participant_mi(participant);')
+k=r(k,'	if ((body_len != 0) && (body_len != 28) && (body_len < 36)) {','	if (dut_bug != 31 && (body_len != 0) && (body_len != 28) && (body_len < 36)) {')
+k=k.replace('&& dut_bug != 18)','&& dut_bug != 18 && dut_bug != 31)')
+k=k.replace('	if (body_len == 28) {','	if (body_len == 28 || (dut_bug == 31 && body_len == 24)) {')
+k=r(k,'	kay->dist_an++;','	if (dut_bug != 27) kay->dist_an++;')
+open(d+'/ieee802_1x_kay.c','w').write(k); open(d+'/ieee802_1x_cp.c','w').write(c)

@@ -1,0 +1,77 @@
+/*@!Encoding:65001*/
+/*
+ * MKA_Config.cin  -  bench and ECU settings
+ * Every value that depends on the ECU project is in this file.
+ */
+includes
+{
+}
+
+variables
+{
+  // ---- CANoe access ------------------------------------------------------
+  // Ethernet application channel that is connected to the ECU (1 = "Eth 1").
+  // 0 = accept every channel and send on the port of the test node.
+  int  cfgChannel      = 1;
+  // 1 = also evaluate frames with direction Tx. Only for a dry run against an
+  // ECU that is simulated inside the same CANoe configuration.
+  int  cfgAcceptTxDir  = 0;
+  // 1 = the test may switch the link off and on (ethSetLinkStatus).
+  int  cfgAllowLinkToggle = 1;
+
+  // ---- Addresses ---------------------------------------------------------
+  // Source address of the tester. Must differ from every address in the ECU.
+  char cfgTesterMac[18] = "02:00:00:00:00:F1";
+  // Expected source address of the ECU, "" = learn it from the first MKPDU.
+  char cfgDutMac[18]    = "";
+  // Group address used for EAPOL on this link. 802.1X default is
+  // 01:80:C2:00:00:03 (nearest non-TPMR bridge).
+  char cfgGroupMac[18]  = "01:80:C2:00:00:03";
+
+  // ---- Expected ECU properties ------------------------------------------
+  // Key Server Priority 0..255, -1 = do not compare, only report the value
+  int  cfgDutPriority   = -1;
+  // MACsec Capability 0..3, -1 = do not compare
+  int  cfgDutCapability = -1;
+  // MKA Version Identifier. 802.1X-2020 implementations send 3.
+  int  cfgMkaVersion    = 3;
+  // Minimum EAPOL Protocol Version in MKPDUs of the ECU
+  int  cfgEapolVersion  = 3;
+
+  // ---- Cipher suites -----------------------------------------------------
+  // Suites supported by the ECU: 1 = tested, 0 = skipped
+  int  cfgCsGcm128      = 1;
+  int  cfgCsGcm256      = 0;
+  int  cfgCsXpn128      = 0;
+  int  cfgCsXpn256      = 0;
+  // Suite the ECU must choose as Key Server: 1=GCM-128, 2=GCM-256,
+  // 3=XPN-128, 4=XPN-256, 0 = any suite enabled above
+  int  cfgCsAsKeyServer = 0;
+  // Confidentiality Offset the tester distributes as Key Server:
+  // 0 = integrity only, 1 = offset 0, 2 = offset 30, 3 = offset 50
+  int  cfgConfOffset    = 1;
+
+  // ---- Timing in ms (802.1X-2020 Table 9-3) ------------------------------
+  int  cfgHelloMs       = 2000;   // MKA Hello Time
+  int  cfgBoundedMs     = 500;    // MKA Bounded Hello Time
+  int  cfgLifeMs        = 6000;   // MKA Life Time
+  int  cfgRetireMs      = 3000;   // SAK Retire Time
+  int  cfgHelloTolMs    = 200;    // tolerance for hello intervals
+  int  cfgLifeTolMs     = 1000;   // tolerance for life and retire time
+  // Limit for first tester MKPDU -> ECU transmits with the SAK.
+  // The standard has no such limit; 0 = only report the measured time.
+  int  cfgMaxSetupMs    = 0;
+  long cfgStabilityMs   = 60000;  // length of the stability test
+
+  // ---- Optional behaviour ------------------------------------------------
+  int  cfgDelayProtect  = 0;      // 1 = ECU supports delay protection
+
+  // ---- Test selection, 1 = run -------------------------------------------
+  int  cfgRunFormat     = 1;      // group 1
+  int  cfgRunPeers      = 1;      // group 2
+  int  cfgRunNegative   = 1;      // group 3
+  int  cfgRunElection   = 1;      // group 4
+  int  cfgRunKeyServer  = 1;      // group 5
+  int  cfgRunKeyClient  = 1;      // group 6
+  int  cfgRunRobustness = 1;      // group 7
+}
