@@ -72,8 +72,16 @@ int UnitReady()
 export testsequence Run_MKA_1_01()
 {
   if (UnitSetup()) TC_MKA_0_01_Keys();
-  if (UnitNeedsDetect()) TC_MKA_1_01_Detect();
-  else TestCaseSkipped("TC_MKA_1_01", "No usable keys, see TC_MKA_0_01");
+  if (gUnitKeys == 1)
+  {
+    // may run more than once, the later tests use the latest result
+    gUnitDetect  = 1;
+    gDutFound    = 0;
+    gDutPriority = -1;
+    TC_MKA_1_01_Detect();
+  }
+  else
+    TestCaseSkipped("TC_MKA_1_01", "No usable keys, see TC_MKA_0_01");
   TesterStop();
 }
 
